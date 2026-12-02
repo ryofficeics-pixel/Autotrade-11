@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 5 * * 1"  # weekly: new advisories and a deeper property-test run
 permissions:
   contents: read
 jobs:
@@ -25,7 +27,43 @@ jobs:
         run: ruff format --check .
       - name: Secret scan (tracked files)
         run: python scripts/scan_secrets.py
+      - name: Task register check
+        run: python scripts/check_tasks.py
       - name: Type check
         run: mypy
-      - name: Tests (offline; no API keys, no network)
-        run: pytest
+      - name: Tests with coverage gate (offline; no API keys, no network)
+        run: pytest --cov --cov-report=term
+      - name: Build wheel and smoke-test a clean install
+        run: |
+          python -m pip install build
+          python -m build --wheel --outdir dist .
+          python -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/pip" install dist/*.whl
+          export AUTOTRADE_DB_PATH="$RUNNER_TEMP/smoke.sqlite3"
+          "$RUNNER_TEMP/smoke/bin/autotrade" --help > /dev/null
+          "$RUNNER_TEMP/smoke/bin/autotrade" db init
+          "$RUNNER_TEMP/smoke/bin/autotrade" db check
+          "$RUNNER_TEMP/smoke/bin/autotrade" doctor
+  security:
+    # Separate job: a newly published advisory must never turn unrelated code changes red.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Audit pinned dependencies for known vulnerabilities
+        run: |
+          python -m pip install pip-audit
+          pip-audit -r constraints.txt --no-deps
+  property-deep:
+    # Heavier randomized search for counterexamples; weekly only (PR runs use the fixed profile).
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -c constraints.txt -e ".[dev]"
+      - run: HYPOTHESIS_PROFILE=deep pytest tests/property

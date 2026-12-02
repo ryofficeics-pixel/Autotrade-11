@@ -1,0 +1,331 @@
+# Task register. Validated in CI by scripts/check_tasks.py (see DEVELOPMENT_RULES.md).
+# status:  BACKLOG | READY | IN_PROGRESS | BLOCKED | REVIEW | TESTING | DONE
+# review:  none | ci-only | self | independent      (DONE requires "independent")
+# Everything below that was merged by the AI agent on green CI is honestly REVIEW: no human has
+# independently reviewed it yet. Move a task to DONE only with a reviewer's name/date in `review_note`.
+
+[[task]]
+id = "T-001"
+title = "Data foundation: RPC client, models, SQLite store, ingestion engine, CLI"
+module = "data/ingestion/cli"
+priority = "P0"
+status = "REVIEW"
+acceptance = ["read-only Solana RPC client with bounded retries", "idempotent SQLite ingestion with migrations", "failed ingestion never corrupts stored data"]
+implementation = "PR #2"
+tests = "unit+integration suites; ingestion failure/rollback tests"
+review = "ci-only"
+pr = "#2"
+
+[[task]]
+id = "T-002"
+title = "DEX Screener, Jupiter, optional Birdeye adapters and cross-provider checks"
+module = "data/providers"
+priority = "P0"
+status = "REVIEW"
+depends_on = ["T-001"]
+acceptance = ["documented endpoints verified live", "price/authority cross-checks; unknown is never ok", "provider outage isolated per job"]
+implementation = "PR #3"
+tests = "recorded live fixtures; mocked transport tests; live smoke run"
+review = "ci-only"
+pr = "#3"
+note = "Birdeye success parsing is fixture-only (no API key)."
+
+[[task]]
+id = "T-003"
+title = "Discovery and deterministic safety screening"
+module = "safety"
+priority = "P0"
+status = "REVIEW"
+depends_on = ["T-002"]
+acceptance = ["unknown critical data rejects", "every verdict traceable to stored inputs", "stale data never passes"]
+implementation = "PR #4"
+tests = "per-rule reject tests; CLI end-to-end"
+review = "ci-only"
+pr = "#4"
+
+[[task]]
+id = "T-004"
+title = "Point-in-time features, swap-level wallet flows, expiring signals"
+module = "features/strategies"
+priority = "P0"
+status = "REVIEW"
+depends_on = ["T-003"]
+acceptance = ["no look-ahead (future rows cannot change past features)", "signals expire and are idempotent", "strategy code cannot reach execution code"]
+implementation = "PR #5"
+tests = "no-look-ahead test; real mainnet swap fixture"
+review = "ci-only"
+pr = "#5"
+
+[[task]]
+id = "T-005"
+title = "Deterministic risk gate and persistent kill switch"
+module = "risk"
+priority = "P0"
+status = "REVIEW"
+depends_on = ["T-004"]
+acceptance = ["every limit and boundary tested", "unknown input rejects", "engine exception halts entries", "one approval per signal"]
+implementation = "PR #6"
+tests = "boundary tests for each rule; sizing exactness"
+review = "ci-only"
+pr = "#6"
+
+[[task]]
+id = "T-006"
+title = "Backtester with conservative costs, walk-forward and locked holdout"
+module = "backtest"
+priority = "P1"
+status = "REVIEW"
+depends_on = ["T-005"]
+acceptance = ["no look-ahead", "reproducible result hash", "holdout contamination recorded"]
+implementation = "PR #7"
+tests = "exact trade arithmetic; reproducibility; holdout tests"
+review = "ci-only"
+pr = "#7"
+note = "No real multi-day history exists yet, so no meaningful result."
+
+[[task]]
+id = "T-007"
+title = "Paper broker and reconciling ledger"
+module = "paper"
+priority = "P0"
+status = "REVIEW"
+depends_on = ["T-005"]
+acceptance = ["nothing signed or sent", "restart does not duplicate orders", "ledger mismatch halts entries"]
+implementation = "PR #8"
+tests = "fill arithmetic; restart idempotency; tampering detection"
+review = "ci-only"
+pr = "#8"
+
+[[task]]
+id = "T-008"
+title = "Operations: health check, alerts, reports, backups, secret scan, runbook"
+module = "ops"
+priority = "P1"
+status = "REVIEW"
+depends_on = ["T-007"]
+acceptance = ["healthcheck exit codes", "alert cooldown and redaction", "verified backups"]
+implementation = "PR #9"
+tests = "ops unit and CLI tests"
+review = "ci-only"
+pr = "#9"
+note = "7-day unattended run not demonstrated."
+
+[[task]]
+id = "T-009"
+title = "Token-2022 extension analysis and readiness gate"
+module = "safety/ops"
+priority = "P1"
+status = "REVIEW"
+depends_on = ["T-003"]
+acceptance = ["dangerous extensions fail, unknown extensions reject", "gate never enables live"]
+implementation = "PR #10"
+tests = "extension matrix; gate tests; live metadata shape"
+review = "ci-only"
+pr = "#10"
+
+[[task]]
+id = "T-010"
+title = "Sell-route check (Jupiter quote) and wSOL/4xx health fix"
+module = "safety/providers"
+priority = "P1"
+status = "REVIEW"
+depends_on = ["T-009"]
+acceptance = ["no route fails, missing is unknown", "request-scoped 4xx does not degrade health"]
+implementation = "PR #11, PR #12"
+tests = "live-captured quote fixture; health scoring tests; 25-minute live run"
+review = "ci-only"
+pr = "#11, #12"
+
+[[task]]
+id = "T-011"
+title = "Optional Claude Haiku advisor (veto-only)"
+module = "ai"
+priority = "P2"
+status = "REVIEW"
+depends_on = ["T-005"]
+acceptance = ["system identical with AI off or broken", "AI can only add caution", "hard daily call cap"]
+implementation = "PR #13"
+tests = "degradation matrix; real SDK against a mock transport; isolation tests"
+review = "ci-only"
+pr = "#13"
+note = "No live Anthropic call has been made."
+
+[[task]]
+id = "T-012"
+title = "Property-based tests for trading arithmetic and state machines"
+module = "tests"
+priority = "P0"
+status = "REVIEW"
+depends_on = ["T-005", "T-007"]
+acceptance = ["sizing never exceeds caps or risk budget for any input", "ledger reconciles on arbitrary price paths", "deterministic in CI, deeper profile available"]
+implementation = "branch eng-workflow-improvement, commit dc37c07"
+tests = "11 properties; 1000-example deep profile run: pass"
+review = "self"
+pr = "(this PR)"
+
+[[task]]
+id = "T-013"
+title = "Refuse entry fills below the signal's liquidity floor"
+module = "paper/backtest"
+priority = "P0"
+status = "REVIEW"
+depends_on = ["T-012"]
+acceptance = ["entry into a breached pool is missed, not filled", "same rule in paper broker and backtester"]
+implementation = "branch eng-workflow-improvement, commit dc37c07"
+tests = "regression tests in test_paper.py and test_backtest.py; found by T-012"
+review = "self"
+pr = "(this PR)"
+note = "Small, conservative trading-behaviour change (fewer entries), justified by a property-test counterexample."
+
+[[task]]
+id = "T-014"
+title = "Secret hygiene: stronger redaction and end-to-end leak test"
+module = "observability"
+priority = "P0"
+status = "REVIEW"
+acceptance = ["no secret in stdout, logs, DB, alerts or reports during forced provider failures", "header dicts, Bearer and JSON secrets redacted"]
+implementation = "branch eng-workflow-improvement, commit dc37c07"
+tests = "test_secret_hygiene.py; redaction parametrized tests"
+review = "self"
+pr = "(this PR)"
+
+[[task]]
+id = "T-015"
+title = "CI hardening: coverage gate, build smoke test, pip-audit, weekly deep properties"
+module = "ci"
+priority = "P1"
+status = "TESTING"
+acceptance = ["wheel installs and runs in a clean venv", "coverage below the gate fails", "vulnerable pins fail the security job only"]
+implementation = "branch eng-workflow-improvement"
+tests = "each step run locally; the workflow itself is unproven until GitHub runs it"
+review = "self"
+pr = "(this PR)"
+
+[[task]]
+id = "T-016"
+title = "Task register, development rules and status documents"
+module = "docs/process"
+priority = "P1"
+status = "TESTING"
+acceptance = ["a task cannot be DONE without evidence and independent review", "status document cannot drift from the register"]
+implementation = "branch eng-workflow-improvement"
+tests = "test_tasks.py"
+review = "self"
+pr = "(this PR)"
+
+[[task]]
+id = "T-017"
+title = "Remove duplicated rule-result helpers and two type-ignores"
+module = "risk/safety/ingestion"
+priority = "P3"
+status = "REVIEW"
+acceptance = ["behaviour unchanged (full suite green)", "net lines removed"]
+implementation = "branch eng-workflow-improvement"
+tests = "full suite and mypy strict before and after"
+review = "self"
+pr = "(this PR)"
+
+[[task]]
+id = "T-020"
+title = "Independent human review of risk gate, paper broker/ledger and execution model"
+module = "risk/paper"
+priority = "P0"
+status = "BLOCKED"
+blocked_by = "needs a human reviewer; nothing in this repo has had one"
+depends_on = ["T-005", "T-007"]
+acceptance = ["reviewer name and date recorded", "findings fixed or ticketed"]
+
+[[task]]
+id = "T-021"
+title = "Supervised long data collection (ingest --watch for at least 7 days)"
+module = "ops"
+priority = "P0"
+status = "BLOCKED"
+blocked_by = "needs the operator's machine and calendar time"
+depends_on = ["T-008"]
+acceptance = ["7 days without manual fix", "daily reports and healthchecks archived"]
+
+[[task]]
+id = "T-022"
+title = "Freeze the M8 pre-registration and set FX, edge hypothesis and budgets"
+module = "ops/risk"
+priority = "P0"
+status = "BLOCKED"
+blocked_by = "needs the owner's decisions (USD/IDR rate, edge, drawdown and loss budgets)"
+acceptance = ["docs/M8_PREREGISTRATION.md committed unchanged with the freeze SHA recorded"]
+
+[[task]]
+id = "T-023"
+title = "Decide the failed-entry retry and cooldown policy"
+module = "paper/risk"
+priority = "P1"
+status = "READY"
+acceptance = ["documented decision", "if changed: backtest evidence and regression tests"]
+note = "Today a failed simulated entry still consumes the one-hour per-mint cooldown, so it is not retried."
+
+[[task]]
+id = "T-024"
+title = "Evaluate take-profit and trailing exits in the backtester (research only)"
+module = "backtest"
+priority = "P2"
+status = "BACKLOG"
+depends_on = ["T-021"]
+acceptance = ["comparison on real collected history with the holdout untouched"]
+note = "No take-profit exists: exits are stop, liquidity floor, time and dead token."
+
+[[task]]
+id = "T-025"
+title = "Model partial fills in the execution model"
+module = "paper"
+priority = "P2"
+status = "BACKLOG"
+acceptance = ["shared by paper broker and backtester", "ledger reconciles with partial fills (property test)"]
+
+[[task]]
+id = "T-026"
+title = "Verify against live services that need keys (Birdeye parsing, Anthropic calls)"
+module = "providers/ai"
+priority = "P2"
+status = "BLOCKED"
+blocked_by = "needs the owner's API keys"
+acceptance = ["fixtures replaced by a live capture", "autotrade ai test passes"]
+
+[[task]]
+id = "T-027"
+title = "Research transaction simulation for honeypot detection (no signing)"
+module = "safety"
+priority = "P3"
+status = "BACKLOG"
+acceptance = ["design note with the risk assessment before any code"]
+
+[[task]]
+id = "T-028"
+title = "Split cli.py (about 1000 lines) by command group"
+module = "cli"
+priority = "P2"
+status = "BACKLOG"
+acceptance = ["no behaviour change", "touch only when a change to cli.py is already needed"]
+
+[[task]]
+id = "T-029"
+title = "Evaluate beads and sandcastle adoption triggers"
+module = "process"
+priority = "P3"
+status = "BACKLOG"
+acceptance = ["revisit when open tasks exceed about 50 or parallel agents are needed"]
+
+[[task]]
+id = "T-031"
+title = "Retention for provider_health, ingestion_runs and alerts"
+module = "data/storage"
+priority = "P1"
+status = "READY"
+acceptance = ["bounded growth under --watch", "never prunes audit tables (decisions, evaluations, ledger)"]
+
+[[task]]
+id = "T-032"
+title = "Parity test: backtester and paper broker on the same tick path"
+module = "paper/backtest"
+priority = "P1"
+status = "READY"
+acceptance = ["same fills and costs for the same inputs", "documented differences only"]

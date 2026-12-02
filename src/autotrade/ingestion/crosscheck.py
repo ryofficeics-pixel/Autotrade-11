@@ -55,7 +55,14 @@ def run_cross_checks(
     return out
 
 
-def _price(mint, snap, intel, now, max_age, tol) -> CrossCheck:  # type: ignore[no-untyped-def]
+def _price(
+    mint: str,
+    snap: sqlite3.Row | None,
+    intel: sqlite3.Row | None,
+    now: datetime,
+    max_age: float,
+    tol: Decimal,
+) -> CrossCheck:
     if snap is None or not _fresh(snap["observed_at"], now, max_age):
         return _unavailable("price_usd", mint, now, "no fresh DEX Screener price")
     if (
@@ -81,7 +88,13 @@ def _price(mint, snap, intel, now, max_age, tol) -> CrossCheck:  # type: ignore[
     )
 
 
-def _onchain(mint, intel, chain, now, max_age) -> list[CrossCheck]:  # type: ignore[no-untyped-def]
+def _onchain(
+    mint: str,
+    intel: sqlite3.Row | None,
+    chain: sqlite3.Row | None,
+    now: datetime,
+    max_age: float,
+) -> list[CrossCheck]:
     kinds = ("decimals", "mint_authority", "freeze_authority")
     if chain is None or not chain["authorities_known"]:
         return [_unavailable(k, mint, now, "no on-chain (RPC) token record") for k in kinds]

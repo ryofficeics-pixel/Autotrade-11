@@ -22,6 +22,8 @@ from typing import Any
 
 from autotrade.config import AppConfig
 from autotrade.domain.models import RiskDecision, RuleResult, RuleStatus
+from autotrade.domain.rules import rule_result as _r
+from autotrade.domain.rules import unknown as _unknown
 from autotrade.domain.timeutil import fmt_ts, parse_ts
 from autotrade.risk import state
 from autotrade.risk.portfolio import PortfolioState
@@ -32,28 +34,8 @@ SNAPSHOT_SOURCE = "dexscreener"
 ZERO = Decimal(0)
 
 
-def _r(
-    rule: str,
-    status: RuleStatus,
-    observed: object = None,
-    threshold: object = None,
-    detail: str | None = None,
-) -> RuleResult:
-    return RuleResult(
-        rule=rule,
-        status=status,
-        observed=None if observed is None else str(observed),
-        threshold=None if threshold is None else str(threshold),
-        detail=detail,
-    )
-
-
 def _ok(cond: bool) -> RuleStatus:
     return RuleStatus.PASS if cond else RuleStatus.FAIL
-
-
-def _unknown(rule: str, why: str) -> RuleResult:
-    return _r(rule, RuleStatus.UNKNOWN, detail=why)
 
 
 def idempotency_key(signal: sqlite3.Row) -> str:
