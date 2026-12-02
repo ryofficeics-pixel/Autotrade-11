@@ -450,3 +450,31 @@ MIGRATIONS = (
         ),
     ),
 )
+
+
+MIGRATIONS = (
+    *MIGRATIONS,
+    Migration(
+        12,
+        "paper_validation_days",
+        (
+            """CREATE TABLE paper_validation_days (
+    day TEXT PRIMARY KEY,
+    cycles INTEGER NOT NULL DEFAULT 0,
+    reconciled_cycles INTEGER NOT NULL DEFAULT 0,
+    mismatches INTEGER NOT NULL DEFAULT 0,
+    stale_mark_cycles INTEGER NOT NULL DEFAULT 0,
+    orders_created INTEGER NOT NULL DEFAULT 0,
+    fills INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    missed INTEGER NOT NULL DEFAULT 0,
+    first_cycle_at TEXT NOT NULL,
+    last_cycle_at TEXT NOT NULL,
+    end_equity_usd TEXT NOT NULL,
+    peak_equity_usd TEXT NOT NULL,
+    max_drawdown_marked TEXT NOT NULL DEFAULT '0',
+    valuation_policy TEXT NOT NULL
+)""",
+        ),
+    ),
+)

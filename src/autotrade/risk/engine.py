@@ -253,6 +253,14 @@ def _portfolio_rules(
     # worst of realized PnL and total equity change today: open losers and failed-tx fees count
     day_pnl = min(pf.realized_pnl_today_idr, pf.equity_idr - pf.start_of_day_equity_idr)
     out.append(_r("daily_loss_stop", _ok(day_pnl > -stop_level), day_pnl, f"> -{stop_level}"))
+    out.append(
+        _r(
+            "marks_fresh",
+            RuleStatus.UNKNOWN if pf.stale_marks else RuleStatus.PASS,
+            ",".join(pf.stale_marks) or "all marks fresh",
+            f"every open position marked within {rk.mark_max_age_seconds}s",
+        )
+    )
     if pf.peak_equity_idr is not None and pf.peak_equity_idr > 0:
         dd = (pf.peak_equity_idr - pf.equity_idr) / pf.peak_equity_idr
         out.append(

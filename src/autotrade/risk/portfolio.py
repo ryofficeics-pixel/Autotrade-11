@@ -22,6 +22,7 @@ class PortfolioState:
     realized_pnl_today_idr: Decimal = Decimal(0)
     positions: tuple[Position, ...] = field(default_factory=tuple)
     peak_equity_idr: Decimal | None = None  # highest equity seen; None = unknown/flat
+    stale_marks: tuple[str, ...] = ()  # open positions with a missing/stale mark price
 
     @property
     def exposure_idr(self) -> Decimal:

@@ -13,18 +13,18 @@ positive expected net return per paper trade after the modelled costs.
 | Item | Proposed value | Where set |
 |---|---|---|
 | Configuration under test | the exact `.env` + code SHA at freeze (no tuning during the run) | git SHA |
-| Minimum calendar days | 30 consecutive UTC days of successful ingestion | `AUTOTRADE_GATE_MIN_DAYS` |
+| Minimum calendar days | 30 consecutive UTC **paper-validation** days (>= `min_daily_cycles` reconciled paper cycles, zero mismatches; ingestion-only days do not count) | `AUTOTRADE_GATE_MIN_DAYS`, `AUTOTRADE_GATE_MIN_DAILY_CYCLES` (proposed 720) |
 | Minimum closed paper trades | 100 | `AUTOTRADE_GATE_MIN_TRADES` |
 | Primary metric | mean net return per closed trade = realized PnL / cost basis (after fees, impact, slippage buffer, failed-tx fees) | `ops/gate.py` |
 | Test | one-sided: lower bound of the mean (normal approximation, z = 1.645) must be > 0 | `AUTOTRADE_GATE_CONFIDENCE_Z` |
 | Holdout | locked once with `autotrade backtest lock` before any tuning; ≥ 30 holdout trades; one evaluation per configuration; contaminated ⇒ failed | `AUTOTRADE_GATE_MIN_HOLDOUT_TRADES` |
-| Drawdown budget (realized) | **you choose** (e.g. 10%) | `AUTOTRADE_GATE_MAX_DRAWDOWN` |
+| Drawdown budget (marked-to-market) | **you choose** (e.g. 10%). Valuation policy: open positions at the newest non-future DEX Screener price no older than 300s, running peak across paper days; a cycle with a stale/missing mark makes the evidence UNKNOWN. A realized-only figure is shown but labelled as excluding open-position losses | `AUTOTRADE_GATE_MAX_DRAWDOWN`, `AUTOTRADE_RISK_MARK_MAX_AGE_SECONDS` |
 | Fee and loss budget | **you choose** (USD) | `AUTOTRADE_GATE_LOSS_BUDGET_USD` |
 | FX rate and assumed edge | **you choose**; recorded at freeze | `AUTOTRADE_USD_IDR_RATE`, `AUTOTRADE_RISK_ASSUMED_EDGE_FRACTION` |
 
 ## Rules during the run
 1. No parameter, threshold or code change that affects decisions. A change restarts the clock (new freeze).
-2. Outages are not excused: a UTC day without a successful ingestion run breaks the consecutive-days count.
+2. Outages are not excused: a UTC day without enough reconciled paper cycles (or with any mismatch) breaks the consecutive-days count. Evidence is written per cycle to `paper_validation_days`.
 3. Every rejected signal and missed/failed fill stays in the data; nothing is deleted or re-run.
 4. Any ledger mismatch is a failure to investigate, never to edit away.
 

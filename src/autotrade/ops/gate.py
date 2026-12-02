@@ -51,6 +51,40 @@ def consecutive_days(conn: sqlite3.Connection, today: date) -> int:
     return n
 
 
+def validation_days(conn: sqlite3.Connection, today: date, min_cycles: int) -> int:
+    """Trailing run of UTC days of real PAPER validation: at least `min_cycles` broker+reconcile
+    cycles, every cycle reconciled, zero mismatches. Ingestion-only days never count. Today may be
+    incomplete, so a missing today is tolerated; any other missing day ends the run."""
+    days = {
+        r[0]
+        for r in conn.execute(
+            "SELECT day FROM paper_validation_days WHERE cycles >= ? AND mismatches = 0 "
+            "AND reconciled_cycles = cycles",
+            (min_cycles,),
+        )
+    }
+    cursor = today if today.isoformat() in days else today - timedelta(days=1)
+    n = 0
+    while cursor.isoformat() in days:
+        n += 1
+        cursor -= timedelta(days=1)
+    return n
+
+
+def marked_drawdown(conn: sqlite3.Connection) -> tuple[Decimal, int] | None:
+    """(worst marked-to-market drawdown over all recorded paper days, cycles that had stale or
+    missing marks). None when no paper day was recorded."""
+    rows = conn.execute(
+        "SELECT max_drawdown_marked, stale_mark_cycles FROM paper_validation_days"
+    ).fetchall()
+    if not rows:
+        return None
+    return (
+        max(Decimal(r["max_drawdown_marked"]) for r in rows),
+        sum(int(r["stale_mark_cycles"]) for r in rows),
+    )
+
+
 def trade_returns(conn: sqlite3.Connection) -> list[Decimal]:
     return [
         Decimal(r["realized_pnl_usd"]) / Decimal(r["cost_basis_usd"])
@@ -103,15 +137,20 @@ def evaluate(conn: sqlite3.Connection, now: datetime, config: AppConfig) -> list
     def add(name: str, status: Gate, evidence: str, evidence_item: bool = True) -> None:
         items.append(Item(name, status, evidence, evidence_item))
 
-    days = consecutive_days(conn, now.date())
+    days = validation_days(conn, now.date(), g.min_daily_cycles)
+    ingest_days = consecutive_days(conn, now.date())
     add(
-        f"{g.min_days} consecutive paper days",
+        f"{g.min_days} consecutive paper-validation days",
         Gate.MET if days >= g.min_days else Gate.NOT_MET,
-        f"{days} consecutive UTC day(s) with successful ingestion",
+        f"{days} consecutive UTC day(s) with >= {g.min_daily_cycles} reconciled paper cycles and "
+        f"zero mismatches (ingestion-only days do not count: {ingest_days} ingestion day(s))",
     )
 
     mism = conn.execute(
         "SELECT COUNT(*) n FROM alerts WHERE key='ledger_mismatch' AND suppressed=0"
+    ).fetchone()["n"]
+    mism += conn.execute(
+        "SELECT COALESCE(SUM(mismatches),0) n FROM paper_validation_days"
     ).fetchone()["n"]
     funded = conn.execute("SELECT 1 FROM ledger_entries WHERE kind='deposit'").fetchone()
     add(
@@ -171,20 +210,32 @@ def evaluate(conn: sqlite3.Connection, now: datetime, config: AppConfig) -> list
                 f"expectancy {exp} per trade over {n} trades",
             )
 
-    dd = realized_max_drawdown(conn)
+    name = "marked-to-market drawdown within approved budget"
+    marked = marked_drawdown(conn)
+    realized = realized_max_drawdown(conn)
+    realized_txt = (
+        ""
+        if realized is None
+        else f"; realized-only drawdown (EXCLUDES open-position losses) {realized:.4f}"
+    )
     if g.max_drawdown_fraction is None:
+        add(name, Gate.UNKNOWN, "no approved budget set (AUTOTRADE_GATE_MAX_DRAWDOWN)")
+    elif marked is None:
+        add(name, Gate.UNKNOWN, "no paper-validation days recorded" + realized_txt)
+    elif marked[1] > 0:
         add(
-            "drawdown within approved budget",
+            name,
             Gate.UNKNOWN,
-            "no approved budget set (AUTOTRADE_GATE_MAX_DRAWDOWN)",
+            f"{marked[1]} cycle(s) had stale/missing marks: marked drawdown {marked[0]:.4f} is "
+            "understated and not trusted" + realized_txt,
         )
-    elif dd is None:
-        add("drawdown within approved budget", Gate.UNKNOWN, "paper ledger not funded")
     else:
         add(
-            "drawdown within approved budget",
-            Gate.MET if dd <= g.max_drawdown_fraction else Gate.NOT_MET,
-            f"realized max drawdown {dd:.4f} vs budget {g.max_drawdown_fraction}",
+            name,
+            Gate.MET if marked[0] <= g.max_drawdown_fraction else Gate.NOT_MET,
+            f"marked-to-market max drawdown {marked[0]:.4f} vs budget {g.max_drawdown_fraction} "
+            "(policy: newest fresh dexscreener mark, running peak across paper days)"
+            + realized_txt,
         )
 
     critical = [i for i in collect_issues(conn, now, config) if i.severity == "critical"]

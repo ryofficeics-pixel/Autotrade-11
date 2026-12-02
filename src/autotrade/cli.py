@@ -53,6 +53,7 @@ from .ops.gate import evaluate as gate_evaluate
 from .ops.health import collect_issues
 from .ops.report import build_daily_report
 from .paper import broker, ledger
+from .paper import evidence as paper_evidence
 from .paper.portfolio import load_portfolio
 from .risk import state as risk_state
 from .risk.engine import decide_safely
@@ -750,6 +751,7 @@ def _reconcile_or_halt(
     if config.risk.usd_idr_rate is None:
         return
     problems = ledger.reconcile(conn)
+    paper_evidence.record_cycle(conn, now, config, events, problems)
     if problems:  # circuit breaker: a ledger that does not reconcile stops new entries
         risk_state.engage(conn, now, "ledger mismatch: " + "; ".join(problems)[:200])
         print("LEDGER MISMATCH (kill switch engaged): " + "; ".join(problems), file=sys.stderr)

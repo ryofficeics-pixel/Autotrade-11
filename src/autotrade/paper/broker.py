@@ -82,20 +82,31 @@ def _latest(conn: sqlite3.Connection, mint: str, now: datetime) -> sqlite3.Row |
     row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM market_snapshots WHERE base_mint=? AND source='dexscreener' "
         "AND price_usd IS NOT NULL AND liquidity_usd IS NOT NULL AND observed_at <= ? "
-        "ORDER BY observed_at DESC, CAST(liquidity_usd AS REAL) DESC LIMIT 1",
-        (mint, fmt_ts(now)),
+        "AND received_at <= ? ORDER BY observed_at DESC, CAST(liquidity_usd AS REAL) DESC LIMIT 1",
+        (mint, fmt_ts(now), fmt_ts(now)),
     ).fetchone()
     return row
 
 
-def _first_at_or_after(
-    conn: sqlite3.Connection, mint: str, t: str, now: datetime
+def _fresh_tick(
+    conn: sqlite3.Connection, mint: str, exec_after: str, now: datetime, max_age: int
 ) -> sqlite3.Row | None:
+    """Newest executable quote at `now`: observed at/after the order's latency point, not in the
+    future (neither observed nor received after `now`), no older than `max_age`, with a finite
+    positive price and liquidity. Anything else is no quote at all."""
     row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM market_snapshots WHERE base_mint=? AND source='dexscreener' "
-        "AND price_usd IS NOT NULL AND liquidity_usd IS NOT NULL AND observed_at >= ? "
-        "AND observed_at <= ? ORDER BY observed_at ASC, CAST(liquidity_usd AS REAL) DESC LIMIT 1",
-        (mint, t, fmt_ts(now)),
+        "AND price_usd IS NOT NULL AND liquidity_usd IS NOT NULL "
+        "AND CAST(price_usd AS REAL) > 0 AND CAST(liquidity_usd AS REAL) > 0 "
+        "AND observed_at >= ? AND observed_at >= ? AND observed_at <= ? AND received_at <= ? "
+        "ORDER BY observed_at DESC, CAST(liquidity_usd AS REAL) DESC LIMIT 1",
+        (
+            mint,
+            exec_after,
+            fmt_ts(now - timedelta(seconds=max_age)),
+            fmt_ts(now),
+            fmt_ts(now),
+        ),
     ).fetchone()
     return row
 
@@ -177,14 +188,24 @@ def _process_one(
     pp, fp = config.paper, _fp(config)
     mint = order["mint"]
     dead_exit = order["kind"] == "exit" and order["reason"] == "dead"
-    tick = _first_at_or_after(conn, mint, order["exec_after"], now)
+    tick = None
+    if not dead_exit:
+        tick = _fresh_tick(conn, mint, order["exec_after"], now, pp.max_fill_quote_age_seconds)
     if dead_exit:
         if now < parse_ts(order["exec_after"]):
             return Event(order["id"], order["kind"], mint, "pending")  # latency applies too
         tick = _latest(conn, mint, now)  # last known quote; no fresh quote exists by definition
     if tick is None:
+        if order["kind"] == "exit":
+            last = _latest(conn, mint, now)
+            if last is None or (now - parse_ts(last["observed_at"])).total_seconds() > (
+                pp.dead_after_seconds
+            ):  # no usable quote for too long: hand over to the dead-token exit path
+                return _finish(conn, order, now, "missed", "no fresh quote; reissue as dead exit")
         if now > parse_ts(order["expires_at"]):
-            return _finish(conn, order, now, "missed", "no executable quote before expiry")
+            return _finish(
+                conn, order, now, "missed", "no fresh executable quote before expiry (stale/none)"
+            )
         return Event(order["id"], order["kind"], mint, "pending")
     if (
         tx_fails(

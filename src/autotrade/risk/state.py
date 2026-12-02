@@ -50,3 +50,9 @@ def update_peak(conn: sqlite3.Connection, now: datetime, equity: Decimal) -> Dec
         (PEAK_KEY, str(peak), fmt_ts(now)),
     )
     return peak
+
+
+def current_peak(conn: sqlite3.Connection, fallback: Decimal) -> Decimal:
+    """Persisted peak without changing it (used while marks are unreliable)."""
+    row = conn.execute("SELECT value FROM risk_state WHERE key=?", (PEAK_KEY,)).fetchone()
+    return Decimal(row["value"]) if row else fallback

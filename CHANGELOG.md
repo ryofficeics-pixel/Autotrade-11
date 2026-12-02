@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased (eng-workflow-improvement)
+- P0 audit (see P0_AUDIT_REPORT.md): paper fills require a fresh, non-future, valid quote at execution time; stale exits hand over to the dead-token path.
+- P0 audit: open-position marks must be fresh (`marks_fresh` rule, UNKNOWN => reject); stale marks never ratchet the drawdown peak.
+- P0 audit: Token-2022 parsing is fail-closed (missing != empty, missing fields UNKNOWN, unrecognised rejects, fee bps validated); Token-2022 now disabled by default.
+- P0 audit: readiness gate counts paper-validation days (new `paper_validation_days`, migration 12), not ingestion days; drawdown evidence is marked-to-market and labelled.
 - Fix: kill switch now blocks fills of already-approved pending entries (paper broker); exits still run.
 - Fix: daily loss stop uses worst of realized PnL and total equity change (open losses and failed-tx fees count).
 - Fix: failed paper exits back off (`AUTOTRADE_PAPER_EXIT_RETRY_COOLDOWN_SECONDS`, default 60s) instead of paying a network fee every cycle (T-023, exits).

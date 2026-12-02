@@ -329,3 +329,33 @@ module = "paper/backtest"
 priority = "P1"
 status = "READY"
 acceptance = ["same fills and costs for the same inputs", "documented differences only"]
+
+[[task]]
+id = "T-033"
+title = "P0 audit corrections: fill-time quote freshness, marked-risk, Token-2022 fail-closed, paper-validation gate"
+module = "paper/risk/safety/ops"
+priority = "P0"
+status = "REVIEW"
+review = "self"
+implementation = "branch ccr-d558e47b-yxte2v (PR #16)"
+tests = "full suite 577+ tests, property tests, mypy strict, ruff, secret scan, wheel smoke test; see P0_AUDIT_REPORT.md"
+pr = "#16"
+acceptance = ["P0_AUDIT_REPORT.md findings F1-F12 closed with regression tests", "independent human review of the diff"]
+
+[[task]]
+id = "T-034"
+title = "Verify Token-2022 jsonParsed shape against live RPC (extensions omitted vs [] and account space 82)"
+module = "data/providers"
+priority = "P0"
+status = "BLOCKED"
+blocked_by = "needs live mainnet RPC capture"
+acceptance = ["captured live fixtures for a bare Token-2022 mint and one per recognised extension", "then decide whether to set AUTOTRADE_SAFETY_ALLOW_TOKEN_2022 default"]
+note = "Needs live mainnet RPC access; this environment's proxy cannot be relied on for it. Token-2022 stays disabled by default meanwhile."
+
+[[task]]
+id = "T-035"
+title = "Reject entry fills whose price drifted beyond the approved entry price"
+module = "paper/risk"
+priority = "P1"
+status = "READY"
+acceptance = ["paper_orders carries the approved entry price", "fill refused when mid exceeds it by more than the slippage cap", "regression test"]

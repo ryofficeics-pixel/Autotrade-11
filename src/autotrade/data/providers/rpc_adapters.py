@@ -60,7 +60,7 @@ class RpcTokenMetadataProvider:
                 supply_raw=int(info["supply"]),
                 symbol=meta_symbol,
                 name=meta_name,
-                extensions=normalize_extensions(info.get("extensions")),
+                extensions=normalize_extensions(info.get("extensions"), space=account.get("space")),
             )
         except (KeyError, TypeError, ValueError, ValidationError) as exc:
             return FetchResult(rejections=[f"{mint}: invalid mint account: {exc}"[:300]], fetched=1)
