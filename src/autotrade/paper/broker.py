@@ -208,6 +208,11 @@ def _fill_entry(
         return _finish(conn, order, now, "missed", "price impact above the cap at execution")
     if mid <= stop:
         return _finish(conn, order, now, "missed", "price already at/below the stop")
+    floor = order["liq_floor_usd"]
+    if floor is not None and liq <= Decimal(floor):
+        return _finish(
+            conn, order, now, "missed", "liquidity already below the signal's invalidation floor"
+        )
     if notional + buy.entry_cost > ledger.cash(conn):
         return _finish(conn, order, now, "missed", "insufficient paper cash")
     conn.execute(

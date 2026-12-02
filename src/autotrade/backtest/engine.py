@@ -325,7 +325,7 @@ def _try_enter(
         rk.dex_fee_fraction, rk.network_fee_usd, bt.slippage_buffer, rk.max_price_impact_fraction
     )
     buy = buy_fill(tick.price, tick.liquidity, pend.notional, fp)
-    if buy is None or tick.price <= pend.stop:
+    if buy is None or tick.price <= pend.stop or tick.liquidity <= pend.liq_floor:
         res.missed_fills += 1  # price moved against us / liquidity thinned before the fill
         return cash
     open_pos[tick.mint] = _Pos(

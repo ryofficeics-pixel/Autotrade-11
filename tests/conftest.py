@@ -198,3 +198,27 @@ def make_rest(
         limiter=_free_limiter(),
     )
     return cls(name, base, http, clock, headers)
+
+
+# Property-based tests: deterministic in CI (same examples every run, so no flaky reds);
+# `HYPOTHESIS_PROFILE=deep pytest tests/property` explores much harder locally.
+import os  # noqa: E402
+
+from hypothesis import HealthCheck, settings  # noqa: E402
+
+settings.register_profile(
+    "ci",
+    max_examples=100,
+    deadline=None,
+    derandomize=True,
+    database=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+settings.register_profile(
+    "deep",
+    max_examples=1000,
+    deadline=None,
+    database=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))

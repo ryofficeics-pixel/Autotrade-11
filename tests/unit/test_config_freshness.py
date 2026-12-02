@@ -87,3 +87,22 @@ def test_redaction():
 
 def test_timestamp_format_sortable():
     assert fmt_ts(T0) < fmt_ts(T0 + timedelta(microseconds=1))
+
+
+@pytest.mark.parametrize(
+    "text,secret",
+    [
+        ("Headers({'x-api-key': 'JUPKEY123456', 'host': 'h'})", "JUPKEY123456"),
+        ("Authorization: Bearer abc.def-1234567890", "abc.def-1234567890"),
+        ('{"password": "hunter2hunter2"}', "hunter2hunter2"),
+        ("x-api-key=ABCDEFG12345&other=1", "ABCDEFG12345"),
+        ("retry with api_key = SECRETVALUE99", "SECRETVALUE99"),
+    ],
+)
+def test_redaction_covers_header_dicts_bearer_and_json_forms(text, secret):
+    assert secret not in redact(text)
+
+
+def test_redaction_leaves_ordinary_text_alone():
+    msg = "tokens are fine; provider degraded after 3 failures"
+    assert redact(msg) == msg
