@@ -349,3 +349,28 @@ def test_entry_is_refused_when_liquidity_is_already_below_the_signals_floor(db, 
     with db.session() as conn:
         assert ledger.open_positions(conn) == []
         assert ledger.cash(conn) == Decimal(1_000_000) / FX  # nothing was spent
+
+
+def test_kill_switch_blocks_fill_of_previously_approved_entry(db, clock):
+    from autotrade.risk import state as risk_state
+
+    cfg = pcfg()
+    approve(db, clock, cfg)
+    cycle(db, clock.now, cfg)  # intent accepted, pending
+    quote(db, clock.now + timedelta(seconds=20), "2")
+    with db.session() as conn, db.transaction(conn):
+        risk_state.engage(conn, clock.now, "test halt")
+    events = cycle(db, clock.now + timedelta(seconds=30), cfg)
+    assert [e.outcome for e in events] == ["missed"] and "kill switch" in events[0].detail
+    assert rows(db, "SELECT * FROM paper_positions") == []
+
+
+def test_peak_equity_ratchets_and_release_rebaselines(db, clock):
+    from autotrade.risk import state as risk_state
+
+    with db.session() as conn, db.transaction(conn):
+        assert risk_state.update_peak(conn, clock.now, Decimal(100)) == 100
+        assert risk_state.update_peak(conn, clock.now, Decimal(90)) == 100
+        assert risk_state.update_peak(conn, clock.now, Decimal(120)) == 120
+        risk_state.release(conn, clock.now)
+        assert risk_state.update_peak(conn, clock.now, Decimal(80)) == 80

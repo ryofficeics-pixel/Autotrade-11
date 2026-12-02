@@ -491,3 +491,24 @@ def test_risk_env_config_and_validation():
     for bad in ({"AUTOTRADE_USD_IDR_RATE": "0"}, {"AUTOTRADE_RISK_ASSUMED_EDGE_FRACTION": "1.5"}):
         with pytest.raises(ValueError):
             AppConfig.from_env(bad)
+
+
+def test_daily_loss_stop_counts_unrealized_loss(db, clock):
+    sid = world(db, clock)
+    sod = EQUITY_IDR
+    down = PortfolioState(sod - Decimal(20_000), sod - Decimal(20_000), sod)  # nothing realized
+    assert decide(db, clock, sid, pf=down).reason_code == "DAILY_LOSS_STOP"
+
+
+def test_max_drawdown_rejects_and_engages_halt(db, clock):
+    sid = world(db, clock)
+    peak = EQUITY_IDR * 2
+    ok = PortfolioState(
+        EQUITY_IDR, EQUITY_IDR, EQUITY_IDR, peak_equity_idr=EQUITY_IDR * Decimal("1.05")
+    )
+    bad = PortfolioState(EQUITY_IDR, EQUITY_IDR, EQUITY_IDR, peak_equity_idr=peak)
+    assert decide(db, clock, sid, pf=ok).approved
+    d = decide(db, clock, sid, pf=bad)
+    assert d.reason_code == "MAX_DRAWDOWN"
+    with db.session() as conn:
+        assert state.status(conn)[0] is True

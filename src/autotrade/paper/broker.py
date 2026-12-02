@@ -17,6 +17,7 @@ from autotrade.config import AppConfig
 from autotrade.domain.timeutil import fmt_ts, parse_ts
 from autotrade.paper import ledger
 from autotrade.paper.execution_model import FillParams, buy_fill, sell_fill, tx_fails
+from autotrade.risk import state
 
 ZERO = Decimal(0)
 
@@ -201,6 +202,9 @@ def _fill_entry(
     now: datetime,
     fp: FillParams,
 ) -> Event:
+    halted, why = state.status(conn)
+    if halted:  # a halt stops new entries even for intents approved before it (exits still run)
+        return _finish(conn, order, now, "missed", f"kill switch engaged: {why}")
     notional = Decimal(order["notional_usd"])
     stop = Decimal(order["stop_usd"])
     buy = buy_fill(mid, liq, notional, fp)

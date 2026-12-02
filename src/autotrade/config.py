@@ -25,6 +25,7 @@ class RiskLimits(BaseModel):
     reserve_cash_fraction: Decimal = Field(default=Decimal("0.70"), ge=0, lt=1)
     daily_loss_stop_fraction: Decimal = Field(default=Decimal("0.02"), gt=0, lt=1)
     max_concurrent_positions: int = Field(default=3, ge=1)
+    max_drawdown_fraction: Decimal = Field(default=Decimal("0.10"), gt=0, lt=1)  # from peak equity
     max_slippage_fraction: Decimal = Field(default=Decimal("0.01"), gt=0, le=1)
     max_quote_age_seconds: int = Field(default=5, ge=1)
     max_price_impact_fraction: Decimal = Field(default=Decimal("0.01"), gt=0, le=1)
@@ -394,6 +395,7 @@ class AppConfig(BaseModel):
             ("max_quote_age_seconds", "AUTOTRADE_RISK_MAX_QUOTE_AGE_SECONDS"),
             ("provider_health_max_age_seconds", "AUTOTRADE_RISK_PROVIDER_MAX_AGE_SECONDS"),
             ("cooldown_seconds", "AUTOTRADE_RISK_COOLDOWN_SECONDS"),
+            ("max_drawdown_fraction", "AUTOTRADE_RISK_MAX_DRAWDOWN"),
         ]:
             put(risk, key, name)
         paper: dict[str, Any] = {}

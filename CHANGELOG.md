@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased (eng-workflow-improvement)
+- Fix: kill switch now blocks fills of already-approved pending entries (paper broker); exits still run.
+- Fix: daily loss stop uses worst of realized PnL and total equity change (open losses and failed-tx fees count).
+- Add: max-drawdown rule (`AUTOTRADE_RISK_MAX_DRAWDOWN`, default 0.10 from persisted peak equity); breach engages the halt; `kill-switch release` re-baselines the peak.
 - Add: Hypothesis property tests (sizing, ledger, execution, parsing, redaction); CI profile + weekly deep profile.
 - Add: task register `docs/tasks.toml`, validator `scripts/check_tasks.py`, status/rules/architecture/roadmap docs.
 - Add: CI coverage gate (94%), wheel build smoke test, pip-audit job, task check.
