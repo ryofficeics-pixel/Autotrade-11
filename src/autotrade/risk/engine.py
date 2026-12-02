@@ -93,6 +93,7 @@ def evaluate_signal(
     if quote:
         inputs["snapshot_id"] = quote["id"]
     rules.append(_price_check_rule(conn, mint, now, rk.provider_health_max_age_seconds))
+    rules.append(_ai_rule(conn, signal_id))
 
     # ---- portfolio gates ------------------------------------------------------------------
     rules += _portfolio_rules(conn, mint, now, config, portfolio, key)
@@ -215,6 +216,30 @@ def _quote_fresh_rule(quote: sqlite3.Row | None, now: datetime, limit: int) -> R
     if not complete:
         return _unknown("quote_fresh", "quote lacks USD price or liquidity")
     return _r("quote_fresh", _ok(0 <= age <= limit), f"{age:.1f}s", f"<= {limit}s")
+
+
+def _ai_rule(conn: sqlite3.Connection, signal_id: int) -> RuleResult:
+    """OPTIONAL advisory veto. The AI can only add caution: a HIGH-severity concern rejects; any
+    other answer, or no answer at all (AI off, unavailable, abstained), passes this rule without
+    changing anything. It can never approve what another rule rejected, and never changes sizing."""
+    row = conn.execute(
+        "SELECT verdict, severity, reasons FROM ai_reviews WHERE signal_id=? AND role="
+        "'signal_review' AND status IN ('ok','cached') ORDER BY id DESC LIMIT 1",
+        (signal_id,),
+    ).fetchone()
+    if row is None:
+        return _r("ai_review", RuleStatus.PASS, "not consulted", detail="advisory; optional")
+    if row["verdict"] == "concern" and row["severity"] == "high":
+        return _r(
+            "ai_review",
+            RuleStatus.FAIL,
+            "concern/high",
+            "no high-severity concern",
+            "; ".join(json.loads(row["reasons"]))[:300],
+        )
+    return _r(
+        "ai_review", RuleStatus.PASS, f"{row['verdict']}/{row['severity']}", detail="advisory only"
+    )
 
 
 def _price_check_rule(conn: sqlite3.Connection, mint: str, now: datetime, limit: int) -> RuleResult:
