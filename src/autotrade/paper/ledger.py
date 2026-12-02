@@ -10,7 +10,7 @@ import sqlite3
 from datetime import datetime
 from decimal import Decimal
 
-from autotrade.domain.timeutil import fmt_ts
+from autotrade.domain.timeutil import fmt_ts, parse_ts
 
 ZERO = Decimal(0)
 TOLERANCE = Decimal("1e-9")
@@ -46,30 +46,64 @@ def cash(conn: sqlite3.Connection) -> Decimal:
     )
 
 
-def last_prices(conn: sqlite3.Connection, mints: list[str]) -> dict[str, Decimal]:
-    out: dict[str, Decimal] = {}
+def last_marks(
+    conn: sqlite3.Connection, mints: list[str], now: datetime | None = None
+) -> dict[str, tuple[Decimal, str]]:
+    """Latest (price, observed_at) per mint. With `now`, snapshots observed or received after
+    `now` (future-dated) are ignored."""
+    out: dict[str, tuple[Decimal, str]] = {}
+    when, args = (
+        ("", ())
+        if now is None
+        else (
+            "AND observed_at <= ? AND received_at <= ? ",
+            (fmt_ts(now), fmt_ts(now)),
+        )
+    )
     for m in mints:
         row = conn.execute(
-            "SELECT price_usd FROM market_snapshots WHERE base_mint=? AND source='dexscreener' "
-            "AND price_usd IS NOT NULL ORDER BY observed_at DESC, CAST(liquidity_usd AS REAL) DESC "
-            "LIMIT 1",
-            (m,),
+            "SELECT price_usd, observed_at FROM market_snapshots WHERE base_mint=? "
+            "AND source='dexscreener' AND price_usd IS NOT NULL "
+            "AND CAST(price_usd AS REAL) > 0 " + when + "ORDER BY observed_at DESC, "
+            "CAST(liquidity_usd AS REAL) DESC LIMIT 1",
+            (m, *args),
         ).fetchone()
         if row is not None:
-            out[m] = Decimal(row["price_usd"])
+            out[m] = (Decimal(row["price_usd"]), row["observed_at"])
     return out
+
+
+def last_prices(
+    conn: sqlite3.Connection, mints: list[str], now: datetime | None = None
+) -> dict[str, Decimal]:
+    return {m: p for m, (p, _) in last_marks(conn, mints, now).items()}
+
+
+def stale_marks(conn: sqlite3.Connection, now: datetime, max_age_seconds: int) -> tuple[str, ...]:
+    """Open-position mints whose mark is missing, future-dated-only, or older than the limit.
+    Such positions are valued at cost elsewhere; callers must treat that as UNKNOWN, not safe."""
+    mints = [p["mint"] for p in open_positions(conn)]
+    marks = last_marks(conn, mints, now)
+    bad = []
+    for m in mints:
+        mark = marks.get(m)
+        if mark is None or (now - parse_ts(mark[1])).total_seconds() > max_age_seconds:
+            bad.append(m)
+    return tuple(sorted(bad))
 
 
 def open_positions(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return list(conn.execute("SELECT * FROM paper_positions WHERE closed_at IS NULL ORDER BY id"))
 
 
-def equity(conn: sqlite3.Connection) -> tuple[Decimal, Decimal, dict[str, Decimal]]:
+def equity(
+    conn: sqlite3.Connection, now: datetime | None = None
+) -> tuple[Decimal, Decimal, dict[str, Decimal]]:
     """(equity, cash, mark prices). Open positions without any quote are valued at cost basis
     (never silently at zero) and flagged by a missing entry in the price map."""
     c = cash(conn)
     pos = open_positions(conn)
-    prices = last_prices(conn, [p["mint"] for p in pos])
+    prices = last_prices(conn, [p["mint"] for p in pos], now)
     total = c
     for p in pos:
         mark = prices.get(p["mint"])

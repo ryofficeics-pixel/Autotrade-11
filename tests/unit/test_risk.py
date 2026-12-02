@@ -202,9 +202,11 @@ def test_impact_cap_binds_on_thin_liquidity(db, clock):
             assumed_edge_fraction=Decimal("0.9"),
         ),
     )
-    assert d.approved and d.notional_usd == Decimal("0.5")  # 1% impact * 100 USD liquidity / 2
+    assert d.approved and d.notional_usd == Decimal(
+        "0.25"
+    )  # (1% slippage - 0.5% buffer) * 100 USD / 2
     assert "impact_cap" in rule(d, "order_size").detail
-    assert 2 * d.notional_usd / Decimal(100) <= Decimal("0.01")
+    assert 2 * d.notional_usd / Decimal(100) + Decimal("0.005") <= Decimal("0.01")
 
 
 def test_uneconomic_small_orders_rejected(db, clock):
@@ -491,3 +493,24 @@ def test_risk_env_config_and_validation():
     for bad in ({"AUTOTRADE_USD_IDR_RATE": "0"}, {"AUTOTRADE_RISK_ASSUMED_EDGE_FRACTION": "1.5"}):
         with pytest.raises(ValueError):
             AppConfig.from_env(bad)
+
+
+def test_daily_loss_stop_counts_unrealized_loss(db, clock):
+    sid = world(db, clock)
+    sod = EQUITY_IDR
+    down = PortfolioState(sod - Decimal(20_000), sod - Decimal(20_000), sod)  # nothing realized
+    assert decide(db, clock, sid, pf=down).reason_code == "DAILY_LOSS_STOP"
+
+
+def test_max_drawdown_rejects_and_engages_halt(db, clock):
+    sid = world(db, clock)
+    peak = EQUITY_IDR * 2
+    ok = PortfolioState(
+        EQUITY_IDR, EQUITY_IDR, EQUITY_IDR, peak_equity_idr=EQUITY_IDR * Decimal("1.05")
+    )
+    bad = PortfolioState(EQUITY_IDR, EQUITY_IDR, EQUITY_IDR, peak_equity_idr=peak)
+    assert decide(db, clock, sid, pf=ok).approved
+    d = decide(db, clock, sid, pf=bad)
+    assert d.reason_code == "MAX_DRAWDOWN"
+    with db.session() as conn:
+        assert state.status(conn)[0] is True

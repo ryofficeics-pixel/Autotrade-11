@@ -44,6 +44,27 @@ def position(db, n, pnl, cost="10", day=0):
         )
 
 
+def paper_days(db, offsets, cycles=10, mismatches=0, reconciled=None, stale=0, dd="0.05"):
+    with db.session() as conn:
+        for off in offsets:
+            t = (T0 + timedelta(days=off)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            conn.execute(
+                "INSERT INTO paper_validation_days(day,cycles,reconciled_cycles,mismatches,"
+                "stale_mark_cycles,first_cycle_at,last_cycle_at,end_equity_usd,peak_equity_usd,"
+                "max_drawdown_marked,valuation_policy) VALUES (?,?,?,?,?,?,?,'1','1',?,'p')",
+                (
+                    (T0 + timedelta(days=off)).date().isoformat(),
+                    cycles,
+                    cycles if reconciled is None else reconciled,
+                    mismatches,
+                    stale,
+                    t,
+                    t,
+                    dd,
+                ),
+            )
+
+
 def cfg(**gate):
     return AppConfig(gate=GateSettings(**gate))
 
@@ -84,12 +105,12 @@ def test_drawdown_uses_realized_equity_only(db, clock):
 def test_empty_system_is_not_ready_and_never_unlocks_live(db, clock):
     with db.session() as conn:
         items = by_name(evaluate(conn, clock.now, AppConfig()))
-    assert items["30 consecutive paper days"].status is Gate.NOT_MET
+    assert items["30 consecutive paper-validation days"].status is Gate.NOT_MET
     assert items["explicit user authorisation of live mode"].status is Gate.NOT_MET
     assert items["signer and transaction integration independently reviewed"].status is Gate.MANUAL
     assert items["fee and loss budget explicitly approved"].status is Gate.UNKNOWN
     assert items["positive expectancy on the untouched holdout"].status is Gate.UNKNOWN
-    assert items["drawdown within approved budget"].status is Gate.UNKNOWN
+    assert items["marked-to-market drawdown within approved budget"].status is Gate.UNKNOWN
 
 
 def test_all_evidence_items_can_be_met_but_review_and_authorisation_stay_open(
@@ -100,12 +121,14 @@ def test_all_evidence_items_can_be_met_but_review_and_authorisation_stay_open(
     monkeypatch.setattr("autotrade.ops.gate.collect_issues", lambda *a, **k: [])
     config = cfg(
         min_days=3,
+        min_daily_cycles=10,
         min_trades=20,
         min_holdout_trades=5,
         max_drawdown_fraction=Decimal("0.5"),
         approved_loss_budget_usd=Decimal(20),
     )
     run_on(db, [0, 1, 2])
+    paper_days(db, [0, 1, 2], cycles=10)
     with db.session() as conn:
         ledger.ensure_deposit(conn, clock.now, Decimal(1000))
         conn.execute(
@@ -201,3 +224,73 @@ def test_unreconciled_ledger_blocks_the_gate_even_with_great_statistics(db, cloc
         items = by_name(evaluate(conn, T0 + timedelta(seconds=60), cfg(min_trades=20)))
     item = items["no unresolved critical operational/reconciliation issue"]
     assert item.status is Gate.NOT_MET and "ledger_mismatch" in item.evidence
+
+
+# ---- P0-4: paper-validation days, not ingestion days ----
+def test_ingestion_only_history_cannot_satisfy_the_day_requirement(db, clock):
+    run_on(db, list(range(40)))  # 40 days of successful ingestion, zero paper cycles
+    with db.session() as conn:
+        item = by_name(evaluate(conn, clock.now + timedelta(days=39), AppConfig()))[
+            "30 consecutive paper-validation days"
+        ]
+    assert item.status is Gate.NOT_MET and "40 ingestion day(s)" in item.evidence
+
+
+def test_validation_days_need_enough_reconciled_cycles_and_zero_mismatches(db):
+    from autotrade.ops.gate import validation_days
+
+    paper_days(db, [0, 1, 3], cycles=10)
+    paper_days(db, [2], cycles=10, mismatches=1)  # mismatch day breaks the run
+    paper_days(db, [4], cycles=3)  # too few cycles
+    paper_days(db, [5], cycles=10, reconciled=9)  # a cycle did not reconcile
+    with db.session() as conn:
+        assert validation_days(conn, (T0 + timedelta(days=1)).date(), 10) == 2
+        assert validation_days(conn, (T0 + timedelta(days=3)).date(), 10) == 1
+        assert validation_days(conn, (T0 + timedelta(days=4)).date(), 10) == 1  # today partial
+        assert validation_days(conn, (T0 + timedelta(days=5)).date(), 10) == 0
+
+
+def test_marked_drawdown_is_labelled_and_includes_unrealized_losses(db, clock):
+    paper_days(db, [0], dd="0.30")
+    with db.session() as conn:
+        ledger.ensure_deposit(conn, clock.now, Decimal(100))
+    config = cfg(max_drawdown_fraction=Decimal("0.10"))
+    with db.session() as conn:
+        item = by_name(evaluate(conn, clock.now, config))[
+            "marked-to-market drawdown within approved budget"
+        ]
+    assert item.status is Gate.NOT_MET
+    assert "marked-to-market max drawdown 0.3000" in item.evidence
+    assert "EXCLUDES open-position losses" in item.evidence  # realized-only figure is labelled
+
+
+def test_stale_marks_make_drawdown_evidence_unknown_not_met(db, clock):
+    paper_days(db, [0], stale=2, dd="0.01")
+    config = cfg(max_drawdown_fraction=Decimal("0.10"))
+    with db.session() as conn:
+        item = by_name(evaluate(conn, clock.now, config))[
+            "marked-to-market drawdown within approved budget"
+        ]
+    assert item.status is Gate.UNKNOWN and "stale/missing marks" in item.evidence
+
+
+def test_recorded_paper_mismatch_blocks_gate(db, clock):
+    paper_days(db, [0], mismatches=2, reconciled=0)
+    with db.session() as conn:
+        ledger.ensure_deposit(conn, clock.now, Decimal(10))
+        item = by_name(evaluate(conn, clock.now, AppConfig()))["zero ledger mismatches"]
+    assert item.status is Gate.NOT_MET
+
+
+def test_holdout_contamination_still_fails_even_with_full_paper_evidence(db, clock):
+    paper_days(db, [0])
+    with db.session() as conn:
+        conn.execute(
+            "INSERT INTO experiments(created_at,kind,config_hash,window_from,window_to,"
+            "summary,result_hash,contaminated) VALUES ('t','holdout','h','a','b',?,'r',1)",
+            (json.dumps({"trades": 99, "expectancy_return_per_trade": "0.5"}),),
+        )
+        item = by_name(evaluate(conn, clock.now, AppConfig()))[
+            "positive expectancy on the untouched holdout"
+        ]
+    assert item.status is Gate.NOT_MET

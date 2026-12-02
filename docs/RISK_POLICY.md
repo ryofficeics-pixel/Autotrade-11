@@ -32,5 +32,7 @@ Unverified mint/pool; unknown or failing critical authority/sellability checks; 
 ## Circuit breakers
 Halt new entries on daily drawdown, stale data/provider outage, repeated quote/transaction failures, ledger mismatch, timestamp anomalies, unexpected pool migration, risk engine exception, or database write failure. Emergency exits need a separately controlled recovery path.
 
+Implemented details: the daily loss stop uses the worse of realized PnL and total equity change for the UTC day (open losses and failed-tx fees count). Max drawdown (`AUTOTRADE_RISK_MAX_DRAWDOWN`, default 10% from persisted peak equity) rejects entries and engages the persistent halt; `risk kill-switch --release` re-baselines the peak. The halt also blocks fills of already-approved pending entries; exits still run. Slippage = price impact + `AUTOTRADE_RISK_SLIPPAGE_BUFFER`, and sizing caps impact so that sum stays within `max_slippage`. Failed paper exits back off for `AUTOTRADE_PAPER_EXIT_RETRY_COOLDOWN_SECONDS`.
+
 ## Audit trail
 Persist timestamp, signal and strategy version, portfolio snapshot, market snapshot IDs, every rule/threshold/observed value/result, and final reason code. Every decision must be explainable and replayable.

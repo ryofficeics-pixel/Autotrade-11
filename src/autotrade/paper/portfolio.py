@@ -9,6 +9,7 @@ from decimal import Decimal
 from autotrade.config import AppConfig
 from autotrade.domain.timeutil import fmt_ts
 from autotrade.paper import ledger
+from autotrade.risk import state
 from autotrade.risk.portfolio import FlatPaperPortfolio, PortfolioState, Position
 
 
@@ -19,7 +20,10 @@ def load_portfolio(conn: sqlite3.Connection, now: datetime, config: AppConfig) -
     funded = conn.execute("SELECT 1 FROM ledger_entries WHERE kind='deposit'").fetchone()
     if fx is None or not funded:
         return FlatPaperPortfolio(config.initial_equity_idr).load()
-    eq, cash, prices = ledger.equity(conn)
+    eq, cash, prices = ledger.equity(conn, now)
+    stale = ledger.stale_marks(conn, now, config.risk.mark_max_age_seconds)
+    # a peak built on stale/missing marks could be inflated or deflated: only ratchet when sure
+    peak = state.update_peak(conn, now, eq) if not stale else state.current_peak(conn, eq)
     day = now.date().isoformat()
     conn.execute(
         "INSERT OR IGNORE INTO daily_equity(day,start_equity_usd) VALUES (?,?)", (day, str(eq))
@@ -46,4 +50,4 @@ def load_portfolio(conn: sqlite3.Connection, now: datetime, config: AppConfig) -
         )
         for p in ledger.open_positions(conn)
     )
-    return PortfolioState(eq * fx, cash * fx, sod * fx, realized * fx, positions)
+    return PortfolioState(eq * fx, cash * fx, sod * fx, realized * fx, positions, peak * fx, stale)

@@ -25,9 +25,13 @@ class RiskLimits(BaseModel):
     reserve_cash_fraction: Decimal = Field(default=Decimal("0.70"), ge=0, lt=1)
     daily_loss_stop_fraction: Decimal = Field(default=Decimal("0.02"), gt=0, lt=1)
     max_concurrent_positions: int = Field(default=3, ge=1)
+    max_drawdown_fraction: Decimal = Field(default=Decimal("0.10"), gt=0, lt=1)  # from peak equity
     max_slippage_fraction: Decimal = Field(default=Decimal("0.01"), gt=0, le=1)
     max_quote_age_seconds: int = Field(default=5, ge=1)
     max_price_impact_fraction: Decimal = Field(default=Decimal("0.01"), gt=0, le=1)
+    slippage_buffer_fraction: Decimal = Field(
+        default=Decimal("0.005"), ge=0, lt=1
+    )  # quote->fill drift
     # --- cost / conversion assumptions (explicit; unknown => reject) ---
     usd_idr_rate: Decimal | None = Field(default=None, gt=0)  # no default (FX is never invented)
     dex_fee_fraction: Decimal = Field(
@@ -40,6 +44,7 @@ class RiskLimits(BaseModel):
     max_fixed_cost_fraction: Decimal = Field(default=Decimal("0.04"), gt=0, lt=1)  # 2*fee/notional
     provider_health_max_age_seconds: int = Field(default=120, ge=5)
     cooldown_seconds: int = Field(default=3600, ge=0)
+    mark_max_age_seconds: int = Field(default=300, ge=5)  # open-position marks older => UNKNOWN
 
     @model_validator(mode="after")
     def validate_exposure(self) -> RiskLimits:
@@ -162,7 +167,7 @@ class SafetyPolicy(BaseModel):
     sell_probe_usd: Decimal = Field(default=Decimal("5"), gt=0)  # size of the routability probe
     min_sell_buy_ratio_24h: Decimal = Field(default=Decimal("0.10"), gt=0, le=10)
     # Token-2022 mints are screened by extension analysis (see safety/extensions.py)
-    allow_token_2022: bool = True
+    allow_token_2022: bool = False  # off until extension parsing is verified against live RPC
     max_transfer_fee_bps: int = Field(default=100, ge=0, le=10000)
     max_candidate_age_hours: int = Field(default=24, ge=1)
     max_candidates_per_cycle: int = Field(default=20, ge=1, le=100)
@@ -191,8 +196,10 @@ class PaperSettings(BaseModel):
     max_hold_seconds: int = Field(default=3600, ge=60)
     slippage_buffer: Decimal = Field(default=Decimal("0.005"), ge=0, lt=1)
     failed_tx_rate: Decimal = Field(default=Decimal("0.05"), ge=0, lt=1)
+    max_fill_quote_age_seconds: int = Field(default=30, ge=1)  # quote age limit at execution
     dead_after_seconds: int = Field(default=3600, ge=60)
     dead_token_haircut: Decimal = Field(default=Decimal("1.0"), ge=0, le=1)
+    exit_retry_cooldown_seconds: int = Field(default=60, ge=0)  # after a failed exit tx
     draw_label: str = "paper"  # labels the deterministic failed-tx draws
 
 
@@ -221,6 +228,7 @@ class GateSettings(BaseModel):
 
     min_days: int = Field(default=30, ge=1)
     min_trades: int = Field(default=100, ge=1)
+    min_daily_cycles: int = Field(default=720, ge=1)  # paper cycles for a day to count (~12h@60s)
     min_holdout_trades: int = Field(default=30, ge=1)
     confidence_z: Decimal = Field(default=Decimal("1.645"), gt=0)  # one-sided ~95%
     max_drawdown_fraction: Decimal | None = Field(default=None, gt=0, lt=1)  # your approved budget
@@ -391,9 +399,12 @@ class AppConfig(BaseModel):
             ("max_fixed_cost_fraction", "AUTOTRADE_RISK_MAX_FIXED_COST_FRACTION"),
             ("max_price_impact_fraction", "AUTOTRADE_RISK_MAX_PRICE_IMPACT"),
             ("max_slippage_fraction", "AUTOTRADE_RISK_MAX_SLIPPAGE"),
+            ("slippage_buffer_fraction", "AUTOTRADE_RISK_SLIPPAGE_BUFFER"),
             ("max_quote_age_seconds", "AUTOTRADE_RISK_MAX_QUOTE_AGE_SECONDS"),
             ("provider_health_max_age_seconds", "AUTOTRADE_RISK_PROVIDER_MAX_AGE_SECONDS"),
             ("cooldown_seconds", "AUTOTRADE_RISK_COOLDOWN_SECONDS"),
+            ("max_drawdown_fraction", "AUTOTRADE_RISK_MAX_DRAWDOWN"),
+            ("mark_max_age_seconds", "AUTOTRADE_RISK_MARK_MAX_AGE_SECONDS"),
         ]:
             put(risk, key, name)
         paper: dict[str, Any] = {}
@@ -403,8 +414,10 @@ class AppConfig(BaseModel):
             ("max_hold_seconds", "AUTOTRADE_PAPER_MAX_HOLD_SECONDS"),
             ("slippage_buffer", "AUTOTRADE_PAPER_SLIPPAGE_BUFFER"),
             ("failed_tx_rate", "AUTOTRADE_PAPER_FAILED_TX_RATE"),
+            ("max_fill_quote_age_seconds", "AUTOTRADE_PAPER_MAX_FILL_QUOTE_AGE_SECONDS"),
             ("dead_after_seconds", "AUTOTRADE_PAPER_DEAD_AFTER_SECONDS"),
             ("dead_token_haircut", "AUTOTRADE_PAPER_DEAD_HAIRCUT"),
+            ("exit_retry_cooldown_seconds", "AUTOTRADE_PAPER_EXIT_RETRY_COOLDOWN_SECONDS"),
             ("draw_label", "AUTOTRADE_PAPER_DRAW_LABEL"),
         ]:
             put(paper, key, name)
@@ -423,6 +436,7 @@ class AppConfig(BaseModel):
         for key, name in [
             ("min_days", "AUTOTRADE_GATE_MIN_DAYS"),
             ("min_trades", "AUTOTRADE_GATE_MIN_TRADES"),
+            ("min_daily_cycles", "AUTOTRADE_GATE_MIN_DAILY_CYCLES"),
             ("min_holdout_trades", "AUTOTRADE_GATE_MIN_HOLDOUT_TRADES"),
             ("confidence_z", "AUTOTRADE_GATE_CONFIDENCE_Z"),
             ("max_drawdown_fraction", "AUTOTRADE_GATE_MAX_DRAWDOWN"),

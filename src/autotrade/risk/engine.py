@@ -82,6 +82,8 @@ def evaluate_signal(
 
     # ---- sizing and economics -------------------------------------------------------------
     size = _sizing_rules(rules, sig, price, liq, config, portfolio)
+    if any(r.rule == "max_drawdown" and r.status is RuleStatus.FAIL for r in rules):
+        state.engage(conn, now, "max drawdown breached")  # persistent; a human must release
     first_fail = next((r for r in rules if r.status is not RuleStatus.PASS), None)
     if first_fail is not None or size is None:
         code = first_fail.rule.upper() if first_fail else "SIZING_UNAVAILABLE"
@@ -248,14 +250,27 @@ def _portfolio_rules(
     rk = config.risk
     out: list[RuleResult] = []
     stop_level = rk.daily_loss_stop_fraction * pf.start_of_day_equity_idr
+    # worst of realized PnL and total equity change today: open losers and failed-tx fees count
+    day_pnl = min(pf.realized_pnl_today_idr, pf.equity_idr - pf.start_of_day_equity_idr)
+    out.append(_r("daily_loss_stop", _ok(day_pnl > -stop_level), day_pnl, f"> -{stop_level}"))
     out.append(
         _r(
-            "daily_loss_stop",
-            _ok(pf.realized_pnl_today_idr > -stop_level),
-            pf.realized_pnl_today_idr,
-            f"> -{stop_level}",
+            "marks_fresh",
+            RuleStatus.UNKNOWN if pf.stale_marks else RuleStatus.PASS,
+            ",".join(pf.stale_marks) or "all marks fresh",
+            f"every open position marked within {rk.mark_max_age_seconds}s",
         )
     )
+    if pf.peak_equity_idr is not None and pf.peak_equity_idr > 0:
+        dd = (pf.peak_equity_idr - pf.equity_idr) / pf.peak_equity_idr
+        out.append(
+            _r(
+                "max_drawdown",
+                _ok(dd < rk.max_drawdown_fraction),
+                f"{dd:.4f}",
+                f"< {rk.max_drawdown_fraction}",
+            )
+        )
     out.append(
         _r(
             "max_positions",
@@ -365,7 +380,7 @@ def _sizing_rules(
             f"<= {rk.max_price_impact_fraction}",
         )
     )
-    slippage = impact  # no separate quote-vs-fill model before M6; impact is the estimate
+    slippage = impact + rk.slippage_buffer_fraction  # same adverse drift the paper fill applies
     rules.append(
         _r(
             "slippage",

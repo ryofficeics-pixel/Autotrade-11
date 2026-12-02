@@ -28,7 +28,7 @@ from tests.conftest import MINT, MINT2, WALLET, fixture, make_rest
 run = asyncio.run
 CLASSIC = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-POLICY = SafetyPolicy()
+POLICY = SafetyPolicy(allow_token_2022=True)
 
 
 def seed(db, clock, **o):
@@ -248,6 +248,18 @@ def test_token_2022_without_extensions_passes(db, clock):
     assert ev(db, clock).verdict is Verdict.PASS
 
 
+def test_token_2022_is_disabled_by_default(db, clock):
+    seed(db, clock, program=TOKEN_2022, ext=())
+    e = ev(db, clock, SafetyPolicy())
+    assert by_rule(e)["token_program"] is RuleStatus.FAIL and e.verdict is Verdict.REJECT
+
+
+def test_token_2022_with_unverified_extensions_is_unknown_not_pass(db, clock):
+    seed(db, clock, program=TOKEN_2022, ext=None)
+    e = ev(db, clock)
+    assert by_rule(e)["token_extensions"] is RuleStatus.UNKNOWN and e.verdict is not Verdict.PASS
+
+
 def test_token_2022_can_be_disabled_by_policy(db, clock):
     seed(db, clock, program=TOKEN_2022, ext=())
     e = ev(db, clock, SafetyPolicy(allow_token_2022=False))
@@ -270,8 +282,16 @@ def test_token_2022_can_be_disabled_by_policy(db, clock):
         (ext("transferFeeConfig", fee_bps="101", config_authority=None), RuleStatus.FAIL),
         (ext("transferFeeConfig", fee_bps="50", config_authority=WALLET), RuleStatus.FAIL),
         (ext("transferFeeConfig", fee_bps=None, config_authority=None), RuleStatus.UNKNOWN),
-        (ext("someFutureExtension"), RuleStatus.UNKNOWN),
-        (ext("unparseableExtension"), RuleStatus.UNKNOWN),
+        (ext("someFutureExtension"), RuleStatus.FAIL),  # unrecognised => reject, fail-closed
+        (ext("unparseableExtension"), RuleStatus.FAIL),
+        (ext("permanentDelegate"), RuleStatus.UNKNOWN),  # field missing != "no delegate"
+        (ext("transferHook"), RuleStatus.UNKNOWN),
+        (ext("transferHook", program_id=None, authority=WALLET), RuleStatus.FAIL),
+        (ext("pausableConfig"), RuleStatus.UNKNOWN),
+        (ext("defaultAccountState"), RuleStatus.UNKNOWN),
+        (ext("defaultAccountState", state="somethingNew"), RuleStatus.FAIL),
+        (ext("transferFeeConfig", fee_bps="10"), RuleStatus.UNKNOWN),  # authority missing
+        (ext("transferFeeConfig", fee_bps="garbage", config_authority=None), RuleStatus.UNKNOWN),
     ],
 )
 def test_dangerous_extensions_reject_unknown_ones_are_unknown(db, clock, extension, status):
@@ -366,7 +386,7 @@ def test_safety_config_from_env_and_bounds():
     assert c.safety.min_liquidity_usd == Decimal("25000") and c.data.discovery_enabled
     assert c.safety.allow_token_2022 is False
     assert (
-        AppConfig().data.discovery_enabled is False and AppConfig().safety.allow_token_2022 is True
+        AppConfig().data.discovery_enabled is False and AppConfig().safety.allow_token_2022 is False
     )
     with pytest.raises(ValueError):
         AppConfig.from_env({"AUTOTRADE_SAFETY_MAX_TOP_HOLDERS_PCT": "0"})

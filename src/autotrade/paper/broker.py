@@ -17,8 +17,9 @@ from autotrade.config import AppConfig
 from autotrade.domain.timeutil import fmt_ts, parse_ts
 from autotrade.paper import ledger
 from autotrade.paper.execution_model import FillParams, buy_fill, sell_fill, tx_fails
+from autotrade.risk import state
 
-ZERO = Decimal(0)
+ZERO, ONE = Decimal(0), Decimal(1)
 
 
 @dataclass(frozen=True)
@@ -51,8 +52,8 @@ def submit_intents(conn: sqlite3.Connection, now: datetime, config: AppConfig) -
         decided = parse_ts(d["decided_at"])
         cur = conn.execute(
             "INSERT INTO paper_orders(kind,decision_id,mint,created_at,exec_after,expires_at,"
-            "notional_usd,stop_usd,liq_floor_usd,reason,status,updated_at) "
-            "VALUES ('entry',?,?,?,?,?,?,?,?,'entry','pending',?)",
+            "notional_usd,stop_usd,liq_floor_usd,entry_price_usd,reason,status,updated_at) "
+            "VALUES ('entry',?,?,?,?,?,?,?,?,?,'entry','pending',?)",
             (
                 d["id"],
                 d["mint"],
@@ -62,6 +63,7 @@ def submit_intents(conn: sqlite3.Connection, now: datetime, config: AppConfig) -
                 d["notional_usd"],
                 d["stop_price_usd"],
                 floor,
+                d["entry_price_usd"],
                 fmt_ts(now),
             ),
         )
@@ -81,20 +83,31 @@ def _latest(conn: sqlite3.Connection, mint: str, now: datetime) -> sqlite3.Row |
     row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM market_snapshots WHERE base_mint=? AND source='dexscreener' "
         "AND price_usd IS NOT NULL AND liquidity_usd IS NOT NULL AND observed_at <= ? "
-        "ORDER BY observed_at DESC, CAST(liquidity_usd AS REAL) DESC LIMIT 1",
-        (mint, fmt_ts(now)),
+        "AND received_at <= ? ORDER BY observed_at DESC, CAST(liquidity_usd AS REAL) DESC LIMIT 1",
+        (mint, fmt_ts(now), fmt_ts(now)),
     ).fetchone()
     return row
 
 
-def _first_at_or_after(
-    conn: sqlite3.Connection, mint: str, t: str, now: datetime
+def _fresh_tick(
+    conn: sqlite3.Connection, mint: str, exec_after: str, now: datetime, max_age: int
 ) -> sqlite3.Row | None:
+    """Newest executable quote at `now`: observed at/after the order's latency point, not in the
+    future (neither observed nor received after `now`), no older than `max_age`, with a finite
+    positive price and liquidity. Anything else is no quote at all."""
     row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM market_snapshots WHERE base_mint=? AND source='dexscreener' "
-        "AND price_usd IS NOT NULL AND liquidity_usd IS NOT NULL AND observed_at >= ? "
-        "AND observed_at <= ? ORDER BY observed_at ASC, CAST(liquidity_usd AS REAL) DESC LIMIT 1",
-        (mint, t, fmt_ts(now)),
+        "AND price_usd IS NOT NULL AND liquidity_usd IS NOT NULL "
+        "AND CAST(price_usd AS REAL) > 0 AND CAST(liquidity_usd AS REAL) > 0 "
+        "AND observed_at >= ? AND observed_at >= ? AND observed_at <= ? AND received_at <= ? "
+        "ORDER BY observed_at DESC, CAST(liquidity_usd AS REAL) DESC LIMIT 1",
+        (
+            mint,
+            exec_after,
+            fmt_ts(now - timedelta(seconds=max_age)),
+            fmt_ts(now),
+            fmt_ts(now),
+        ),
     ).fetchone()
     return row
 
@@ -109,6 +122,13 @@ def detect_exits(conn: sqlite3.Connection, now: datetime, config: AppConfig) -> 
         ).fetchone()
         if pending:
             continue
+        since = fmt_ts(now - timedelta(seconds=pp.exit_retry_cooldown_seconds))
+        if conn.execute(
+            "SELECT 1 FROM paper_orders WHERE position_id=? AND kind='exit' AND status='failed' "
+            "AND updated_at > ?",
+            (pos["id"], since),
+        ).fetchone():
+            continue  # back off after a failed exit: each retry would pay another network fee
         quote = _latest(conn, pos["mint"], now)
         reason = ""
         if (
@@ -169,14 +189,24 @@ def _process_one(
     pp, fp = config.paper, _fp(config)
     mint = order["mint"]
     dead_exit = order["kind"] == "exit" and order["reason"] == "dead"
-    tick = _first_at_or_after(conn, mint, order["exec_after"], now)
+    tick = None
+    if not dead_exit:
+        tick = _fresh_tick(conn, mint, order["exec_after"], now, pp.max_fill_quote_age_seconds)
     if dead_exit:
         if now < parse_ts(order["exec_after"]):
             return Event(order["id"], order["kind"], mint, "pending")  # latency applies too
         tick = _latest(conn, mint, now)  # last known quote; no fresh quote exists by definition
     if tick is None:
+        if order["kind"] == "exit":
+            last = _latest(conn, mint, now)
+            if last is None or (now - parse_ts(last["observed_at"])).total_seconds() > (
+                pp.dead_after_seconds
+            ):  # no usable quote for too long: hand over to the dead-token exit path
+                return _finish(conn, order, now, "missed", "no fresh quote; reissue as dead exit")
         if now > parse_ts(order["expires_at"]):
-            return _finish(conn, order, now, "missed", "no executable quote before expiry")
+            return _finish(
+                conn, order, now, "missed", "no fresh executable quote before expiry (stale/none)"
+            )
         return Event(order["id"], order["kind"], mint, "pending")
     if (
         tx_fails(
@@ -188,7 +218,7 @@ def _process_one(
         return _finish(conn, order, now, "failed", "simulated transaction failure (fee paid)")
     mid, liq = Decimal(tick["price_usd"]), Decimal(tick["liquidity_usd"])
     if order["kind"] == "entry":
-        return _fill_entry(conn, order, tick, mid, liq, now, fp)
+        return _fill_entry(conn, order, tick, mid, liq, now, fp, config.risk.max_slippage_fraction)
     return _fill_exit(conn, order, tick, mid, liq, now, fp, config, dead_exit)
 
 
@@ -200,9 +230,18 @@ def _fill_entry(
     liq: Decimal,
     now: datetime,
     fp: FillParams,
+    max_drift: Decimal,
 ) -> Event:
+    halted, why = state.status(conn)
+    if halted:  # a halt stops new entries even for intents approved before it (exits still run)
+        return _finish(conn, order, now, "missed", f"kill switch engaged: {why}")
     notional = Decimal(order["notional_usd"])
     stop = Decimal(order["stop_usd"])
+    approved = order["entry_price_usd"]
+    if approved is not None and mid > Decimal(approved) * (ONE + max_drift):
+        return _finish(
+            conn, order, now, "missed", f"price {mid} drifted above approved {approved} + cap"
+        )
     buy = buy_fill(mid, liq, notional, fp)
     if buy is None:
         return _finish(conn, order, now, "missed", "price impact above the cap at execution")
