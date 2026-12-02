@@ -9,5 +9,6 @@ WorkingDirectory=/opt/autotrade
 EnvironmentFile=/etc/autotrade/autotrade.env
 ExecStart=/opt/autotrade/.venv/bin/autotrade db backup
 ExecStart=/opt/autotrade/.venv/bin/autotrade report daily
+ExecStart=/opt/autotrade/.venv/bin/autotrade db prune
 # Non-zero exit marks the unit failed so `systemctl --failed` / OnFailure= can alert you.
 ExecStart=/opt/autotrade/.venv/bin/autotrade healthcheck

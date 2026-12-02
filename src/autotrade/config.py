@@ -204,6 +204,9 @@ class OpsSettings(BaseModel):
     alert_cooldown_seconds: int = Field(default=3600, ge=0)
     backup_dir: Path = Path("data/backups")
     backup_keep: int = Field(default=7, ge=1)
+    retention_days: int = Field(
+        default=90, ge=30
+    )  # provider_health/ingestion_runs/suppressed alerts only
     report_dir: Path = Path("reports/generated")
     healthcheck_max_run_age_seconds: int = Field(default=600, ge=30)
 
@@ -415,6 +418,7 @@ class AppConfig(BaseModel):
             ("alert_cooldown_seconds", "AUTOTRADE_ALERT_COOLDOWN_SECONDS"),
             ("backup_dir", "AUTOTRADE_BACKUP_DIR"),
             ("backup_keep", "AUTOTRADE_BACKUP_KEEP"),
+            ("retention_days", "AUTOTRADE_RETENTION_DAYS"),
             ("report_dir", "AUTOTRADE_REPORT_DIR"),
             ("healthcheck_max_run_age_seconds", "AUTOTRADE_HEALTHCHECK_MAX_RUN_AGE_SECONDS"),
         ]:

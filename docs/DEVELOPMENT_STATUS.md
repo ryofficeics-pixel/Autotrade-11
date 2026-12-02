@@ -14,10 +14,10 @@ The table below is generated: `python scripts/check_tasks.py --render`.
 | State | Tasks |
 |---|---|
 | BACKLOG | 5 |
-| READY | 3 |
+| READY | 1 |
 | IN_PROGRESS | 0 |
 | BLOCKED | 4 |
-| REVIEW | 15 |
+| REVIEW | 17 |
 | TESTING | 2 |
 | DONE | 0 |
 
@@ -36,12 +36,12 @@ The table below is generated: `python scripts/check_tasks.py --render`.
 | T-013 | P0 | REVIEW | paper/backtest | self | (this PR) | Refuse entry fills below the signal's liquidity floor |
 | T-014 | P0 | REVIEW | observability | self | (this PR) | Secret hygiene: stronger redaction and end-to-end leak test |
 | T-023 | P1 | READY | paper/risk | none |  | Decide the failed-entry retry and cooldown policy |
-| T-031 | P1 | READY | data/storage | none |  | Retention for provider_health, ingestion_runs and alerts |
-| T-032 | P1 | READY | paper/backtest | none |  | Parity test: backtester and paper broker on the same tick path |
 | T-006 | P1 | REVIEW | backtest | ci-only | #7 | Backtester with conservative costs, walk-forward and locked holdout |
 | T-008 | P1 | REVIEW | ops | ci-only | #9 | Operations: health check, alerts, reports, backups, secret scan, runbook |
 | T-009 | P1 | REVIEW | safety/ops | ci-only | #10 | Token-2022 extension analysis and readiness gate |
 | T-010 | P1 | REVIEW | safety/providers | ci-only | #11, #12 | Sell-route check (Jupiter quote) and wSOL/4xx health fix |
+| T-031 | P1 | REVIEW | data/storage | self | (this PR) | Retention for provider_health, ingestion_runs and alerts |
+| T-032 | P1 | REVIEW | paper/backtest | self | (this PR) | Parity test: backtester and paper broker on the same tick path |
 | T-015 | P1 | TESTING | ci | self | (this PR) | CI hardening: coverage gate, build smoke test, pip-audit, weekly deep properties |
 | T-016 | P1 | TESTING | docs/process | self | (this PR) | Task register, development rules and status documents |
 | T-024 | P2 | BACKLOG | backtest | none |  | Evaluate take-profit and trailing exits in the backtester (research only) |

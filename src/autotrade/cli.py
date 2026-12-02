@@ -52,6 +52,7 @@ from .ops.gate import Gate
 from .ops.gate import evaluate as gate_evaluate
 from .ops.health import collect_issues
 from .ops.report import build_daily_report
+from .ops.retention import prune
 from .paper import broker, ledger
 from .paper.portfolio import load_portfolio
 from .risk import state as risk_state
@@ -78,6 +79,7 @@ def _parser() -> argparse.ArgumentParser:
     db.add_parser("init", help="create/migrate the database (idempotent)")
     db.add_parser("check", help="run integrity and migration checks")
     db.add_parser("backup", help="consistent online backup with retention")
+    db.add_parser("prune", help="delete old operational rows (never audit/ledger/decision data)")
     prov = sub.add_parser("providers", help="provider operations").add_subparsers(
         dest="providers_command", required=True
     )
@@ -268,6 +270,13 @@ def _db(config: AppConfig, args: argparse.Namespace) -> int:
             )
             print(f"backup written and verified: {target}")
             print(restore_instructions(target, Path(config.data.db_path)))
+            return OK
+        if args.db_command == "prune":
+            with db.session(create=False) as conn:
+                deleted = prune(
+                    conn, utcnow(), max(config.ops.retention_days, config.gate.min_days + 7)
+                )
+            print("pruned: " + ", ".join(f"{k}={v}" for k, v in deleted.items()))
             return OK
         with db.session(create=False) as conn:
             report = db.integrity_check(conn)
