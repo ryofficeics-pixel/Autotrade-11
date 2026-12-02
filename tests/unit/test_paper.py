@@ -335,3 +335,17 @@ def test_daily_start_equity_is_recorded_once_per_day(db, clock):
     with db.session() as conn, db.transaction(conn):
         b = load_portfolio(conn, clock.now + timedelta(seconds=70), pcfg())
     assert b.start_of_day_equity_idr == a and b.equity_idr > a
+
+
+def test_entry_is_refused_when_liquidity_is_already_below_the_signals_floor(db, clock):
+    """Regression (found by the property tests): filling into a pool that already violates the
+    signal's own invalidation level opened a position that exited on the very next cycle."""
+    config = pcfg()
+    approve(db, clock, config)
+    cycle(db, clock.now, config)
+    quote(db, clock.now + timedelta(seconds=20), "2", liq="30000")  # floor is 40000
+    events = cycle(db, clock.now + timedelta(seconds=30), config)
+    assert events[0].outcome == "missed" and "invalidation" in events[0].detail
+    with db.session() as conn:
+        assert ledger.open_positions(conn) == []
+        assert ledger.cash(conn) == Decimal(1_000_000) / FX  # nothing was spent

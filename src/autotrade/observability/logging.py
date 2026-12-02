@@ -8,12 +8,17 @@ import re
 import sys
 
 _URL = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\"<>]+")
-_KEYISH = re.compile(r"(?i)(api[-_]?key|token|secret|authorization)=([^&\s]+)")
+_SECRET_NAMES = r"(?:x-)?(?:api[-_]?key|token|secret|authorization|password)"
+# name=value (query strings) and 'name': 'value' / name: value (header dicts, JSON-ish text)
+_KEYISH = re.compile(rf"(?i)({_SECRET_NAMES})(['\"]?\s*[:=]\s*['\"]?)[^&\s'\",)}}]+")
+_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
 
 
 def redact(text: str) -> str:
     """Strip URLs (which may embed API keys) and key=value secrets from free text."""
-    return _KEYISH.sub(r"\1=***", _URL.sub("<url>", text))
+    text = _URL.sub("<url>", text)
+    text = _BEARER.sub(r"\1 ***", text)
+    return _KEYISH.sub(r"\1\2***", text)
 
 
 class JsonFormatter(logging.Formatter):

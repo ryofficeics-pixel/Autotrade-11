@@ -20,6 +20,8 @@ from autotrade.domain.models import (
     SafetyEvaluation,
     Verdict,
 )
+from autotrade.domain.rules import rule_result as _r
+from autotrade.domain.rules import unknown as _unknown
 from autotrade.domain.timeutil import parse_ts
 from autotrade.safety.extensions import analyze as analyze_extensions
 
@@ -28,26 +30,6 @@ CLASSIC_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
 SNAPSHOT_SOURCE = "dexscreener"
 INTEL_SOURCE = "jupiter"
-
-
-def _r(
-    rule: str,
-    status: RuleStatus,
-    observed: object = None,
-    threshold: object = None,
-    detail: str | None = None,
-) -> RuleResult:
-    return RuleResult(
-        rule=rule,
-        status=status,
-        observed=None if observed is None else str(observed),
-        threshold=None if threshold is None else str(threshold),
-        detail=detail,
-    )
-
-
-def _unknown(rule: str, why: str) -> RuleResult:
-    return _r(rule, RuleStatus.UNKNOWN, detail=why)
 
 
 def _age(ts: str, now: datetime) -> float:

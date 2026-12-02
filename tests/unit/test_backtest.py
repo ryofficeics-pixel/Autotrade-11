@@ -433,3 +433,24 @@ def test_hash_is_sha256_hex(db):
     res = run(db, ramp(130))
     h = result_hash(summarize(res), res)
     assert len(h) == 64 and int(h, 16) >= 0 and hashlib.sha256().digest_size == 32
+
+
+def test_backtest_refuses_to_enter_below_the_signals_liquidity_floor(clock):
+    """Same rule as the paper broker (regression found by the property tests)."""
+    from autotrade.backtest.data import Tick
+    from autotrade.backtest.engine import Result, _Pending, _try_enter
+
+    rk = cfg().risk
+    res = Result(start=T0, end=T0, initial_equity=Decimal(100))
+    pend = _Pending(MINT, T0, T0, T0, Decimal(2), Decimal("0.9"), Decimal(40000))
+    below = Tick(T0, MINT, Decimal(1), Decimal(30000))
+    open_pos: dict = {}
+    cash = _try_enter(
+        res, BacktestConfig(failed_tx_rate=Decimal(0)), rk, below, pend, open_pos, Decimal(100)
+    )
+    assert cash == Decimal(100) and open_pos == {} and res.missed_fills == 1
+    ok = Tick(T0, MINT, Decimal(1), Decimal(50000))
+    cash = _try_enter(
+        res, BacktestConfig(failed_tx_rate=Decimal(0)), rk, ok, pend, open_pos, Decimal(100)
+    )
+    assert MINT in open_pos and cash < Decimal(100)
