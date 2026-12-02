@@ -416,3 +416,37 @@ MIGRATIONS = (
         ),
     ),
 )
+
+
+MIGRATIONS = (
+    *MIGRATIONS,
+    Migration(
+        11,
+        "ai_advisor",
+        (
+            """CREATE TABLE ai_reviews (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('signal_review','report_narrative','test')),
+    subject TEXT NOT NULL,
+    signal_id INTEGER REFERENCES signals(id),
+    model TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ok','cached','invalid','unavailable','skipped')),
+    verdict TEXT CHECK (verdict IS NULL OR verdict IN ('concern','no_concern')),
+    severity TEXT CHECK (severity IS NULL OR severity IN ('low','medium','high')),
+    reasons TEXT NOT NULL DEFAULT '[]',
+    narrative TEXT,
+    detail TEXT,
+    latency_ms REAL, input_tokens INTEGER, output_tokens INTEGER
+)""",
+            "CREATE INDEX idx_ai_signal ON ai_reviews(signal_id, id)",
+            "CREATE INDEX idx_ai_hash ON ai_reviews(role, input_hash, ts)",
+            """CREATE TABLE ai_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)""",
+        ),
+    ),
+)

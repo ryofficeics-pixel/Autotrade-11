@@ -227,6 +227,27 @@ class GateSettings(BaseModel):
     approved_loss_budget_usd: Decimal | None = Field(default=None, gt=0)  # your approved budget
 
 
+class AiSettings(BaseModel):
+    """OPTIONAL Claude Haiku advisor. Off by default; the system never depends on it.
+
+    The AI can only ADD caution (veto/flag). It cannot approve anything the rules reject, cannot
+    change limits, and cannot place orders. With no key, no SDK, an expired key, an outage or an
+    exhausted budget it simply abstains and everything else runs unchanged."""
+
+    enabled: bool = False
+    api_key: SecretStr | None = None  # ANTHROPIC_API_KEY (the standard variable name)
+    model: str = "claude-haiku-5-5"
+    max_tokens: int = Field(default=1500, ge=200, le=8000)
+    timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+    max_calls_per_day: int = Field(default=100, ge=0)  # hard cost cap; 0 = never call
+    max_input_chars: int = Field(default=6000, ge=500, le=50000)
+    cache_ttl_seconds: int = Field(default=3600, ge=0)
+    review_signals: bool = True
+    narrate_reports: bool = True
+    failure_threshold: int = Field(default=3, ge=1)  # consecutive failures that open the breaker
+    breaker_cooldown_seconds: int = Field(default=900, ge=30)
+
+
 class AppConfig(BaseModel):
     mode: str = "paper"
     live_enabled: bool = False
@@ -239,6 +260,7 @@ class AppConfig(BaseModel):
     paper: PaperSettings = Field(default_factory=PaperSettings)
     ops: OpsSettings = Field(default_factory=OpsSettings)
     gate: GateSettings = Field(default_factory=GateSettings)
+    ai: AiSettings = Field(default_factory=AiSettings)
 
     @model_validator(mode="after")
     def fail_closed(self) -> AppConfig:
@@ -407,7 +429,29 @@ class AppConfig(BaseModel):
             ("approved_loss_budget_usd", "AUTOTRADE_GATE_LOSS_BUDGET_USD"),
         ]:
             put(gate, key, name)
+        ai: dict[str, Any] = {}
+        for key, name in [
+            ("api_key", "ANTHROPIC_API_KEY"),
+            ("model", "AUTOTRADE_AI_MODEL"),
+            ("max_tokens", "AUTOTRADE_AI_MAX_TOKENS"),
+            ("timeout_seconds", "AUTOTRADE_AI_TIMEOUT_SECONDS"),
+            ("max_calls_per_day", "AUTOTRADE_AI_MAX_CALLS_PER_DAY"),
+            ("max_input_chars", "AUTOTRADE_AI_MAX_INPUT_CHARS"),
+            ("cache_ttl_seconds", "AUTOTRADE_AI_CACHE_TTL_SECONDS"),
+            ("failure_threshold", "AUTOTRADE_AI_FAILURE_THRESHOLD"),
+            ("breaker_cooldown_seconds", "AUTOTRADE_AI_BREAKER_COOLDOWN_SECONDS"),
+        ]:
+            put(ai, key, name)
+        for key, name in [
+            ("enabled", "AUTOTRADE_AI_ENABLED"),
+            ("review_signals", "AUTOTRADE_AI_REVIEW_SIGNALS"),
+            ("narrate_reports", "AUTOTRADE_AI_NARRATE_REPORTS"),
+        ]:
+            val = flag(name)
+            if val is not None:
+                ai[key] = val
         top: dict[str, Any] = {
+            "ai": ai,
             "gate": gate,
             "ops": ops,
             "paper": paper,

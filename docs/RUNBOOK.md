@@ -36,6 +36,9 @@ Service (systemd): see `deploy/autotrade.service` and `deploy/autotrade-maintena
 - Restore: stop the service; `cp <backup> <db path>; rm -f <db>-wal <db>-shm; autotrade db check; autotrade paper reconcile`; start the service. Data between the backup and the failure is lost; markets keep moving, so gaps are expected.
 - Copy backups off the machine; a backup on the same disk does not survive disk failure.
 
+## Optional AI advisor
+Off unless `AUTOTRADE_AI_ENABLED=true` and `ANTHROPIC_API_KEY` is set (`pip install ".[ai]"`). `autotrade ai status` says whether it is in use and why not; `autotrade ai test` makes one tiny call. If the key expires or the API is down the system keeps running and raises an `info` alert `ai_unavailable`; replace the key to re-enable. To stop all AI spend immediately: `AUTOTRADE_AI_ENABLED=false` or `AUTOTRADE_AI_MAX_CALLS_PER_DAY=0`.
+
 ## Kill switch
 `autotrade risk kill-switch on --reason "why"` halts new paper entries immediately (persists across restarts). `status` shows it; `off` releases it. Open paper positions still exit by their rules.
 

@@ -19,6 +19,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from .ai.gateway import AiGateway, parse_narrative
+from .ai.review import narrate, review_signal
 from .backtest import registry as bt_registry
 from .backtest import runner as bt_runner
 from .backtest.config import BacktestConfig
@@ -81,6 +83,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     prov.add_parser("health", help="probe providers (network)")
     sub.add_parser("gate", help="paper-to-live readiness evidence (never enables anything)")
+    aip = sub.add_parser("ai", help="optional Claude Haiku advisor (never required)")
+    aic = aip.add_subparsers(dest="ai_command", required=True)
+    aic.add_parser("status", help="is the AI usable, and if not why not")
+    aic.add_parser("test", help="one tiny call to check the key and connection")
+    rv = aic.add_parser("review", help="review one stored signal now")
+    rv.add_argument("--signal", type=int, required=True)
     sub.add_parser("healthcheck", help="exit 0 only if the system is healthy (for cron/systemd)")
     rep = sub.add_parser("report", help="daily markdown report").add_subparsers(
         dest="report_command", required=True
@@ -152,6 +160,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         "safety": _safety,
         "signals": _signals,
         "healthcheck": _healthcheck,
+        "ai": _ai,
         "gate": _gate,
         "report": _report,
         "paper": _paper,
@@ -320,6 +329,7 @@ async def _ingest_async(config: AppConfig, db: Database, *, watch: bool) -> int:
     decisions: list[Decision] = []
     risk_decisions: list[RiskDecision] = []
     paper_events: list[broker.Event] = []
+    ai = AiGateway(config.ai)
 
     def current_mints() -> list[str]:
         with db.session(create=False) as conn:
@@ -372,9 +382,9 @@ async def _ingest_async(config: AppConfig, db: Database, *, watch: bool) -> int:
                 conn, mints, now, s, max_data_age_seconds=d.max_snapshot_age_seconds
             )
             decisions[:] = [generate_signal(conn, m, now, config.signals) for m in mints]
-            risk_decisions[:] = _risk_gate(
-                conn, [x.signal for x in decisions if x.signal], now, config
-            )
+            new_signals = [x.signal for x in decisions if x.signal]
+            _ai_review(conn, now, config, ai, new_signals)  # optional; abstains when unavailable
+            risk_decisions[:] = _risk_gate(conn, new_signals, now, config)
             paper_events.extend(broker.run_cycle(conn, now, config))  # accept new intents
             _reconcile_or_halt(conn, now, config, paper_events)
             _alert(conn, now, config, risk_decisions)
@@ -436,6 +446,42 @@ def _all_mints(config: AppConfig, conn: sqlite3.Connection) -> list[str]:
     ]
     # open paper positions must keep being polled, or they could be mistaken for dead tokens
     return list(dict.fromkeys([*config.data.watch_mints, *held, *found]))
+
+
+def _ai_review(
+    conn: sqlite3.Connection,
+    now: datetime,
+    config: AppConfig,
+    ai: AiGateway,
+    signals: Sequence[Signal],
+) -> None:
+    """Ask the optional AI to review each new signal. Never raises, never blocks the cycle."""
+    if not (config.ai.enabled and config.ai.review_signals):
+        return
+    usable, reason = ai.availability(conn, now)
+    if not usable:
+        emit(
+            conn,
+            now,
+            config.ops,
+            Alert(
+                "ai_unavailable",
+                "info",
+                f"AI advisor not used: {reason}. The system runs normally.",
+            ),
+        )
+    for s in signals:
+        sid = repo.signal_id_for(conn, s)
+        if sid is None:
+            continue
+        res = review_signal(ai, conn, now, sid)
+        if res.verdict is not None:
+            print(
+                f"ai review {s.mint[:8]}…: {res.verdict.verdict}/{res.verdict.severity} "
+                f"({res.status}) {'; '.join(res.verdict.reasons)[:120]}"
+            )
+        else:
+            print(f"ai review {s.mint[:8]}…: abstained ({res.status}: {res.detail[:80]})")
 
 
 def _risk_gate(
@@ -508,6 +554,51 @@ def _risk(config: AppConfig, args: argparse.Namespace) -> int:
     return OK if all(d.approved for d in decisions) else FAIL
 
 
+def _ai(config: AppConfig, args: argparse.Namespace) -> int:
+    db = build_database(config)
+    if not db.exists():
+        print("database not initialized (run `autotrade db init`)", file=sys.stderr)
+        return FAIL
+    gw, now = AiGateway(config.ai), utcnow()
+    with db.session(create=False) as conn, db.transaction(conn):
+        usable, reason = gw.availability(conn, now)
+        if args.ai_command == "status":
+            used = gw.calls_today(conn, now)
+            print(f"AI advisor: {'USABLE' if usable else 'NOT IN USE'} - {reason}")
+            print(
+                f"model={config.ai.model} calls_today={used}/{config.ai.max_calls_per_day} "
+                f"key_configured={config.ai.api_key is not None}"
+            )
+            print(
+                "The system works the same with the AI off: it can only add caution, never approve."
+            )
+            return OK
+        if not usable:
+            print(f"AI not used: {reason}", file=sys.stderr)
+            return SKIPPED
+        if args.ai_command == "test":
+            res = gw.ask(
+                conn,
+                now,
+                role="test",
+                subject="test",
+                system="Reply with exactly: ok",
+                payload={"ping": now.isoformat()},
+                parse=parse_narrative,
+            )
+            print(f"AI test: {res.status} {res.detail}")
+            return OK if res.usable else FAIL
+        res = review_signal(gw, conn, now, args.signal)
+        if res.verdict is None:
+            print(f"AI abstained: {res.status} {res.detail}")
+            return FAIL
+        print(
+            f"{res.verdict.verdict}/{res.verdict.severity} ({res.status}): "
+            f"{'; '.join(res.verdict.reasons)}"
+        )
+        return OK
+
+
 def _gate(config: AppConfig, args: argparse.Namespace) -> int:
     db = build_database(config)
     if not db.exists():
@@ -557,8 +648,17 @@ def _report(config: AppConfig, args: argparse.Namespace) -> int:
     except ValueError:
         print("--date must be YYYY-MM-DD", file=sys.stderr)
         return USAGE
-    with db.session(create=False) as conn:
+    with db.session(create=False) as conn, db.transaction(conn):
         text = build_daily_report(conn, day, now, config)
+        if config.ai.enabled and config.ai.narrate_reports:
+            res = narrate(AiGateway(config.ai), conn, now, text)
+            if res.narrative:  # clearly labelled; the factual report above is unchanged
+                head = (
+                    f"AI summary (generated by {config.ai.model}; verify against the facts above)"
+                )
+                text += f"\n## {head}\n\n{res.narrative}\n"
+            else:
+                text += f"\n_AI summary not available: {res.detail or res.status}._\n"
     out = config.ops.report_dir / f"daily-{day.isoformat()}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")

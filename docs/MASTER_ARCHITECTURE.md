@@ -91,6 +91,8 @@ Consume live data but never sign/broadcast. Use executable quotes or conservativ
 No live order path in foundation. Later require explicit opt-in, separate low-balance hot wallet, isolated signer, transaction simulation, mint/destination allowlists, bounded compute/priority fees, fresh quote, signature/settlement verification, idempotency, reconciliation, kill switch, and independent security review. Never place seed phrase in config, logs, Git, or AI prompts.
 
 ## AI boundary
+*Implemented as the optional Claude Haiku advisor (see `docs/DATA_FOUNDATION.md`): veto-only, off by default, never required.*
+
 AI can summarize and propose research hypotheses only. It cannot sign, access keys, bypass risk, mark unknown data safe, alter risk limits, or deploy strategy changes. All decisions must be reproducible from versioned data/config/code.
 
 ## ADRs
