@@ -64,7 +64,14 @@ def compute_sizing(
         "position_cap": rk.max_position_fraction * equity_usd,
         "cash_after_reserve": cash_free,
         "exposure_room": exposure_room,
-        "impact_cap": rk.max_price_impact_fraction * liq / 2,
+        "impact_cap": max(
+            ZERO,
+            min(
+                rk.max_price_impact_fraction, rk.max_slippage_fraction - rk.slippage_buffer_fraction
+            ),
+        )
+        * liq
+        / 2,
     }
     binding = min(caps, key=lambda k: caps[k])
     n = caps[binding]

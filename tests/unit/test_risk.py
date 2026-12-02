@@ -202,9 +202,11 @@ def test_impact_cap_binds_on_thin_liquidity(db, clock):
             assumed_edge_fraction=Decimal("0.9"),
         ),
     )
-    assert d.approved and d.notional_usd == Decimal("0.5")  # 1% impact * 100 USD liquidity / 2
+    assert d.approved and d.notional_usd == Decimal(
+        "0.25"
+    )  # (1% slippage - 0.5% buffer) * 100 USD / 2
     assert "impact_cap" in rule(d, "order_size").detail
-    assert 2 * d.notional_usd / Decimal(100) <= Decimal("0.01")
+    assert 2 * d.notional_usd / Decimal(100) + Decimal("0.005") <= Decimal("0.01")
 
 
 def test_uneconomic_small_orders_rejected(db, clock):

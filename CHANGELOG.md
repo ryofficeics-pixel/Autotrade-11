@@ -3,6 +3,10 @@
 ## Unreleased (eng-workflow-improvement)
 - Fix: kill switch now blocks fills of already-approved pending entries (paper broker); exits still run.
 - Fix: daily loss stop uses worst of realized PnL and total equity change (open losses and failed-tx fees count).
+- Fix: failed paper exits back off (`AUTOTRADE_PAPER_EXIT_RETRY_COOLDOWN_SECONDS`, default 60s) instead of paying a network fee every cycle (T-023, exits).
+- Fix: risk slippage rule is now impact + `AUTOTRADE_RISK_SLIPPAGE_BUFFER` (default 0.005), matching the paper fill; sizing caps impact accordingly. Backtester aligned.
+- Fix: backtester applies the equity-based daily loss stop and the drawdown halt.
+- Chore: remove stray phone screenshots/photos from the repo root.
 - Add: max-drawdown rule (`AUTOTRADE_RISK_MAX_DRAWDOWN`, default 0.10 from persisted peak equity); breach engages the halt; `kill-switch release` re-baselines the peak.
 - Add: Hypothesis property tests (sizing, ledger, execution, parsing, redaction); CI profile + weekly deep profile.
 - Add: task register `docs/tasks.toml`, validator `scripts/check_tasks.py`, status/rules/architecture/roadmap docs.

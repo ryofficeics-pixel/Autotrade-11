@@ -372,7 +372,7 @@ def _sizing_rules(
             f"<= {rk.max_price_impact_fraction}",
         )
     )
-    slippage = impact  # no separate quote-vs-fill model before M6; impact is the estimate
+    slippage = impact + rk.slippage_buffer_fraction  # same adverse drift the paper fill applies
     rules.append(
         _r(
             "slippage",

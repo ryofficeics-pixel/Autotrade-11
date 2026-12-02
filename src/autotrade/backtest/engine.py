@@ -129,6 +129,8 @@ def simulate(
     cooldown_until: dict[str, datetime] = {}
     realized_by_day: dict[str, Decimal] = {}
     first_price: dict[str, Decimal] = {}
+    start_of_day: dict[str, Decimal] = {}
+    peak = equity0
 
     def mtm() -> Decimal:
         return cash + sum((p.qty * p.last_price for p in open_pos.values()), ZERO)
@@ -202,7 +204,10 @@ def simulate(
                 del pending[m]
                 cash = _try_enter(res, bt, rk, tick, pend, open_pos, cash)
 
-        _sample(res, t, mtm(), exposure_usd())
+        eq_now = mtm()
+        peak = max(peak, eq_now)
+        start_of_day.setdefault(t.date().isoformat(), eq_now)
+        _sample(res, t, eq_now, exposure_usd())
         if m in open_pos or m in pending or gap > bt.max_data_gap_seconds:
             continue
         if cooldown_until.get(m, t) > t:
@@ -215,6 +220,8 @@ def simulate(
         reasons, blockers = momentum_check(compute_features(conn, m, t).values, sp)
         if blockers:
             continue
+        if (peak - eq_now) / peak >= rk.max_drawdown_fraction:
+            continue  # drawdown halt: no new entries (a live halt would need a manual release)
         res.decisions += 1
         decision = _decide(
             res,
@@ -225,8 +232,11 @@ def simulate(
             cash,
             len(open_pos) + len(pending),
             exposure_usd(),
-            mtm(),
-            realized_by_day,
+            eq_now,
+            min(
+                realized_by_day.get(t.date().isoformat(), ZERO),
+                eq_now - start_of_day[t.date().isoformat()],
+            ),
             equity0,
         )
         if decision is not None:
@@ -266,10 +276,9 @@ def _decide(
     n_open: int,
     exposure: Decimal,
     equity: Decimal,
-    realized_by_day: dict[str, Decimal],
+    day_loss: Decimal,
     equity0: Decimal,
 ) -> _Pending | None:
-    day_loss = realized_by_day.get(tick.t.date().isoformat(), ZERO)
     if day_loss <= -rk.daily_loss_stop_fraction * equity0 or n_open >= rk.max_concurrent_positions:
         return None
     stop = tick.price * (ONE - sp.invalidation_price_drop)
@@ -285,7 +294,7 @@ def _decide(
     if sz is None or sz.notional < rk.min_order_usd:
         return None
     if sz.fixed_fraction > rk.max_fixed_cost_fraction or sz.impact > min(
-        rk.max_price_impact_fraction, rk.max_slippage_fraction
+        rk.max_price_impact_fraction, rk.max_slippage_fraction - rk.slippage_buffer_fraction
     ):
         return None
     if bt.apply_edge_gate:

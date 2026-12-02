@@ -29,6 +29,9 @@ class RiskLimits(BaseModel):
     max_slippage_fraction: Decimal = Field(default=Decimal("0.01"), gt=0, le=1)
     max_quote_age_seconds: int = Field(default=5, ge=1)
     max_price_impact_fraction: Decimal = Field(default=Decimal("0.01"), gt=0, le=1)
+    slippage_buffer_fraction: Decimal = Field(
+        default=Decimal("0.005"), ge=0, lt=1
+    )  # quote->fill drift
     # --- cost / conversion assumptions (explicit; unknown => reject) ---
     usd_idr_rate: Decimal | None = Field(default=None, gt=0)  # no default (FX is never invented)
     dex_fee_fraction: Decimal = Field(
@@ -194,6 +197,7 @@ class PaperSettings(BaseModel):
     failed_tx_rate: Decimal = Field(default=Decimal("0.05"), ge=0, lt=1)
     dead_after_seconds: int = Field(default=3600, ge=60)
     dead_token_haircut: Decimal = Field(default=Decimal("1.0"), ge=0, le=1)
+    exit_retry_cooldown_seconds: int = Field(default=60, ge=0)  # after a failed exit tx
     draw_label: str = "paper"  # labels the deterministic failed-tx draws
 
 
@@ -392,6 +396,7 @@ class AppConfig(BaseModel):
             ("max_fixed_cost_fraction", "AUTOTRADE_RISK_MAX_FIXED_COST_FRACTION"),
             ("max_price_impact_fraction", "AUTOTRADE_RISK_MAX_PRICE_IMPACT"),
             ("max_slippage_fraction", "AUTOTRADE_RISK_MAX_SLIPPAGE"),
+            ("slippage_buffer_fraction", "AUTOTRADE_RISK_SLIPPAGE_BUFFER"),
             ("max_quote_age_seconds", "AUTOTRADE_RISK_MAX_QUOTE_AGE_SECONDS"),
             ("provider_health_max_age_seconds", "AUTOTRADE_RISK_PROVIDER_MAX_AGE_SECONDS"),
             ("cooldown_seconds", "AUTOTRADE_RISK_COOLDOWN_SECONDS"),
@@ -407,6 +412,7 @@ class AppConfig(BaseModel):
             ("failed_tx_rate", "AUTOTRADE_PAPER_FAILED_TX_RATE"),
             ("dead_after_seconds", "AUTOTRADE_PAPER_DEAD_AFTER_SECONDS"),
             ("dead_token_haircut", "AUTOTRADE_PAPER_DEAD_HAIRCUT"),
+            ("exit_retry_cooldown_seconds", "AUTOTRADE_PAPER_EXIT_RETRY_COOLDOWN_SECONDS"),
             ("draw_label", "AUTOTRADE_PAPER_DRAW_LABEL"),
         ]:
             put(paper, key, name)

@@ -259,10 +259,12 @@ def test_failed_exit_is_retried_until_it_fills(db, clock):
     assert events[0].outcome == "failed"
     with db.session() as conn:
         assert len(ledger.open_positions(conn)) == 1  # still held; never silently closed
-    events = cycle(db, t + timedelta(seconds=31), pcfg())  # new exit order, healthy network
+    assert cycle(db, t + timedelta(seconds=31), pcfg()) == []  # retry cooldown: no new fee yet
+    assert len(rows(db, "SELECT * FROM paper_orders WHERE kind='exit'")) == 1
+    events = cycle(db, t + timedelta(seconds=91), pcfg())  # cooldown over, healthy network
     assert [e.outcome for e in events] == ["created"]
-    quote(db, t + timedelta(seconds=60), "1.4")
-    events = cycle(db, t + timedelta(seconds=70), pcfg())
+    quote(db, t + timedelta(seconds=110), "1.4")
+    events = cycle(db, t + timedelta(seconds=120), pcfg())
     assert events[0].outcome == "filled"
 
 

@@ -22,3 +22,7 @@ reports/generated/
 .DS_Store
 .idea/
 .vscode/
+
+# stray phone captures
+IMG_*.jpg
+Screenshot_*.png

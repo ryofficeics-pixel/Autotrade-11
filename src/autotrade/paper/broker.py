@@ -110,6 +110,13 @@ def detect_exits(conn: sqlite3.Connection, now: datetime, config: AppConfig) -> 
         ).fetchone()
         if pending:
             continue
+        since = fmt_ts(now - timedelta(seconds=pp.exit_retry_cooldown_seconds))
+        if conn.execute(
+            "SELECT 1 FROM paper_orders WHERE position_id=? AND kind='exit' AND status='failed' "
+            "AND updated_at > ?",
+            (pos["id"], since),
+        ).fetchone():
+            continue  # back off after a failed exit: each retry would pay another network fee
         quote = _latest(conn, pos["mint"], now)
         reason = ""
         if (
