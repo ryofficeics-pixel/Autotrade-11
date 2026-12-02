@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased (eng-workflow-improvement)
+- Fix (T-035): paper entries are refused when the fill price exceeds the risk-approved entry price by more than the slippage cap (migration 13, `paper_orders.entry_price_usd`).
+- Test (T-032): backtester/paper-broker parity on the same tick path.
 - P0 audit (see P0_AUDIT_REPORT.md): paper fills require a fresh, non-future, valid quote at execution time; stale exits hand over to the dead-token path.
 - P0 audit: open-position marks must be fresh (`marks_fresh` rule, UNKNOWN => reject); stale marks never ratchet the drawdown peak.
 - P0 audit: Token-2022 parsing is fail-closed (missing != empty, missing fields UNKNOWN, unrecognised rejects, fee bps validated); Token-2022 now disabled by default.

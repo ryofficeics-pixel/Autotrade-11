@@ -327,7 +327,11 @@ id = "T-032"
 title = "Parity test: backtester and paper broker on the same tick path"
 module = "paper/backtest"
 priority = "P1"
-status = "READY"
+status = "REVIEW"
+review = "self"
+implementation = "branch ccr-d558e47b-yxte2v (PR #16)"
+tests = "tests/unit/test_parity.py (entry fill/cash and exit PnL identical on the same tick path; differences documented in the file header); full suite, mypy strict, ruff"
+pr = "#16"
 acceptance = ["same fills and costs for the same inputs", "documented differences only"]
 
 [[task]]
@@ -357,5 +361,9 @@ id = "T-035"
 title = "Reject entry fills whose price drifted beyond the approved entry price"
 module = "paper/risk"
 priority = "P1"
-status = "READY"
+status = "REVIEW"
+review = "self"
+implementation = "branch ccr-d558e47b-yxte2v (PR #16)"
+tests = "tests/unit/test_paper.py drift tests (refuse above approved+1%, allow within, pre-v13 orders unaffected); full suite, mypy strict, ruff"
+pr = "#16"
 acceptance = ["paper_orders carries the approved entry price", "fill refused when mid exceeds it by more than the slippage cap", "regression test"]

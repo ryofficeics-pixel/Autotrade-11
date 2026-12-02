@@ -19,7 +19,7 @@ from autotrade.paper import ledger
 from autotrade.paper.execution_model import FillParams, buy_fill, sell_fill, tx_fails
 from autotrade.risk import state
 
-ZERO = Decimal(0)
+ZERO, ONE = Decimal(0), Decimal(1)
 
 
 @dataclass(frozen=True)
@@ -52,8 +52,8 @@ def submit_intents(conn: sqlite3.Connection, now: datetime, config: AppConfig) -
         decided = parse_ts(d["decided_at"])
         cur = conn.execute(
             "INSERT INTO paper_orders(kind,decision_id,mint,created_at,exec_after,expires_at,"
-            "notional_usd,stop_usd,liq_floor_usd,reason,status,updated_at) "
-            "VALUES ('entry',?,?,?,?,?,?,?,?,'entry','pending',?)",
+            "notional_usd,stop_usd,liq_floor_usd,entry_price_usd,reason,status,updated_at) "
+            "VALUES ('entry',?,?,?,?,?,?,?,?,?,'entry','pending',?)",
             (
                 d["id"],
                 d["mint"],
@@ -63,6 +63,7 @@ def submit_intents(conn: sqlite3.Connection, now: datetime, config: AppConfig) -
                 d["notional_usd"],
                 d["stop_price_usd"],
                 floor,
+                d["entry_price_usd"],
                 fmt_ts(now),
             ),
         )
@@ -217,7 +218,7 @@ def _process_one(
         return _finish(conn, order, now, "failed", "simulated transaction failure (fee paid)")
     mid, liq = Decimal(tick["price_usd"]), Decimal(tick["liquidity_usd"])
     if order["kind"] == "entry":
-        return _fill_entry(conn, order, tick, mid, liq, now, fp)
+        return _fill_entry(conn, order, tick, mid, liq, now, fp, config.risk.max_slippage_fraction)
     return _fill_exit(conn, order, tick, mid, liq, now, fp, config, dead_exit)
 
 
@@ -229,12 +230,18 @@ def _fill_entry(
     liq: Decimal,
     now: datetime,
     fp: FillParams,
+    max_drift: Decimal,
 ) -> Event:
     halted, why = state.status(conn)
     if halted:  # a halt stops new entries even for intents approved before it (exits still run)
         return _finish(conn, order, now, "missed", f"kill switch engaged: {why}")
     notional = Decimal(order["notional_usd"])
     stop = Decimal(order["stop_usd"])
+    approved = order["entry_price_usd"]
+    if approved is not None and mid > Decimal(approved) * (ONE + max_drift):
+        return _finish(
+            conn, order, now, "missed", f"price {mid} drifted above approved {approved} + cap"
+        )
     buy = buy_fill(mid, liq, notional, fp)
     if buy is None:
         return _finish(conn, order, now, "missed", "price impact above the cap at execution")

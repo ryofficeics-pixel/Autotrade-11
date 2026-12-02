@@ -478,3 +478,13 @@ MIGRATIONS = (
         ),
     ),
 )
+
+
+MIGRATIONS = (
+    *MIGRATIONS,
+    Migration(
+        13,
+        "paper_order_approved_price",
+        ("ALTER TABLE paper_orders ADD COLUMN entry_price_usd TEXT",),  # NULL = pre-v13 order
+    ),
+)

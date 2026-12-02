@@ -62,11 +62,11 @@ New regression tests: stale/future/future-received/missing/invalid/delayed quote
 ## Remaining risks and blocked items
 1. **T-034 (blocked):** the `space == 82` rule and "extensions omitted when empty" are inferred from the account layout; not verified against live RPC here. Token-2022 stays disabled by default until verified.
 2. Unrecognised extensions now hard-reject: new benign Solana extensions will be rejected until whitelisted (intentional).
-3. **T-035:** an entry can fill above the risk-approved entry price if the market moved within the quote-age window (only impact/slippage caps apply). Not changed here.
+3. ~~T-035~~ closed after the audit: orders carry the approved entry price (migration 13) and an entry is refused when the fill mid exceeds it by more than `max_slippage_fraction`.
 4. Held mints must stay in the ingestion watch list; otherwise marks go stale and new entries are (safely) blocked.
 5. `paper_validation_days` is plain SQLite: a user with DB access can edit it. Not tamper-evident; `min_daily_cycles` (720) and the 30 s spacing are proposals, not yet frozen in the M8 pre-registration.
 6. Drawdown halt needs a human `kill-switch --release`, which re-baselines the live peak (the gate's marked drawdown is recorded separately and is not reset).
-7. Backtester freshness/mark logic is not mirrored (no tick-age concept in replays); parity test T-032 still open.
+7. Backtester has no wall clock, so fill-time quote age and kill switch are not mirrored there. Fill pricing parity is now tested (`tests/unit/test_parity.py`, T-032); differences are documented in that file.
 8. Blocked/open: T-020 independent human review (none yet), T-021 supervised ≥ 7-day run, T-022 freeze M8 (FX, edge, budgets), real-history backtest. No strategy parameters were changed; no safety rule was weakened.
 
 **Not live-ready.** The independent review, long paper run and the pre-registered readiness gate have not happened.

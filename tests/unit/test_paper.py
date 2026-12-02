@@ -413,10 +413,10 @@ def test_stale_quote_order_expires_instead_of_filling(db, clock):
 def test_delayed_broker_uses_newest_fresh_quote_not_the_first_old_one(db, clock):
     cfg = _pending_entry(db, clock)
     quote(db, clock.now + timedelta(seconds=20), "2")  # old by the time the broker runs
-    quote(db, clock.now + timedelta(seconds=200), "3")
+    quote(db, clock.now + timedelta(seconds=200), "2.01")
     ev = cycle(db, clock.now + timedelta(seconds=210), cfg)
     assert [e.outcome for e in ev] == ["filled"]
-    assert Decimal(rows(db, "SELECT mid_price FROM paper_fills")[0]["mid_price"]) == 3
+    assert Decimal(rows(db, "SELECT mid_price FROM paper_fills")[0]["mid_price"]) == Decimal("2.01")
 
 
 def test_future_dated_snapshot_is_rejected(db, clock):
@@ -685,3 +685,28 @@ def test_rapid_repeat_cycles_do_not_inflate_validation_evidence(db, clock):
         with db.session() as conn, db.transaction(conn):
             evidence.record_cycle(conn, t, cfg, broker.run_cycle(conn, t, cfg), [])
     assert rows(db, "SELECT cycles FROM paper_validation_days")[0]["cycles"] == 2  # t=0 and t=30
+
+
+# ---- T-035: approved-price drift at fill ----
+def test_entry_refused_when_price_drifted_above_approved_cap(db, clock):
+    cfg = _pending_entry(db, clock)
+    approved = Decimal(rows(db, "SELECT entry_price_usd FROM paper_orders")[0]["entry_price_usd"])
+    quote(db, clock.now + timedelta(seconds=20), str(approved * Decimal("1.02")))  # cap is 1%
+    ev = cycle(db, clock.now + timedelta(seconds=30), cfg)
+    assert [e.outcome for e in ev] == ["missed"] and "drifted" in ev[0].detail
+    assert rows(db, "SELECT * FROM paper_positions") == []
+
+
+def test_entry_allowed_within_drift_cap_and_below_approved(db, clock):
+    cfg = _pending_entry(db, clock)
+    approved = Decimal(rows(db, "SELECT entry_price_usd FROM paper_orders")[0]["entry_price_usd"])
+    quote(db, clock.now + timedelta(seconds=20), str(approved * Decimal("1.005")))
+    assert [e.outcome for e in cycle(db, clock.now + timedelta(seconds=30), cfg)] == ["filled"]
+
+
+def test_pre_v13_order_without_approved_price_is_not_blocked(db, clock):
+    cfg = _pending_entry(db, clock)
+    with db.session() as conn, db.transaction(conn):
+        conn.execute("UPDATE paper_orders SET entry_price_usd=NULL")
+    quote(db, clock.now + timedelta(seconds=20), "2")
+    assert [e.outcome for e in cycle(db, clock.now + timedelta(seconds=30), cfg)] == ["filled"]
