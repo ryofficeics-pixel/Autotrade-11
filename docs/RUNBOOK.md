@@ -34,6 +34,7 @@ Service (systemd): see `deploy/autotrade.service` and `deploy/autotrade-maintena
 ## Backup and restore
 - `autotrade db backup` — consistent online backup (SQLite backup API) verified with `integrity_check`; keeps `AUTOTRADE_BACKUP_KEEP` newest (default 7) in `AUTOTRADE_BACKUP_DIR`. The nightly timer runs it.
 - Restore: stop the service; `cp <backup> <db path>; rm -f <db>-wal <db>-shm; autotrade db check; autotrade paper reconcile`; start the service. Data between the backup and the failure is lost; markets keep moving, so gaps are expected.
+- `autotrade db prune` — deletes `provider_health`, `ingestion_runs` and suppressed `alerts` rows older than `AUTOTRADE_RETENTION_DAYS` (default 90, min 30). Never touches decisions, evaluations, orders, fills, ledger, equity or delivered alerts. The nightly timer runs it.
 - Copy backups off the machine; a backup on the same disk does not survive disk failure.
 
 ## Optional AI advisor

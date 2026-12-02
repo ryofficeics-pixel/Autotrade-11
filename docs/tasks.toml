@@ -319,13 +319,21 @@ id = "T-031"
 title = "Retention for provider_health, ingestion_runs and alerts"
 module = "data/storage"
 priority = "P1"
-status = "READY"
+status = "REVIEW"
 acceptance = ["bounded growth under --watch", "never prunes audit tables (decisions, evaluations, ledger)"]
+implementation = "branch next-tasks"
+tests = "test_prune_removes_only_old_operational_rows"
+review = "self"
+pr = "(this PR)"
 
 [[task]]
 id = "T-032"
 title = "Parity test: backtester and paper broker on the same tick path"
 module = "paper/backtest"
 priority = "P1"
-status = "READY"
+status = "REVIEW"
 acceptance = ["same fills and costs for the same inputs", "documented differences only"]
+implementation = "branch next-tasks"
+tests = "tests/unit/test_parity.py (defaults + shared model)"
+review = "self"
+pr = "(this PR)"

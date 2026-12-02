@@ -93,3 +93,37 @@ def test_backup_and_report_need_a_database(tmp_path):
     e = ops_env(tmp_path)
     assert cli.main(["db", "backup"], e) == 1
     assert cli.main(["report", "daily"], e) == 1
+
+
+def test_prune_removes_only_old_operational_rows(tmp_path, capsys):
+    e = ops_env(tmp_path)
+    cli.main(["db", "init"], e)
+    path = e["AUTOTRADE_DB_PATH"]
+    c = sqlite3.connect(path)
+    old, new = "2020-01-01T00:00:00.000000Z", "2999-01-01T00:00:00.000000Z"
+    for ts in (old, old, new):
+        c.execute(
+            "INSERT INTO provider_health(provider,status,checked_at) VALUES ('p','healthy',?)",
+            (ts,),
+        )
+    c.execute(
+        "INSERT INTO provider_health(provider,status,checked_at) VALUES ('q','down',?)", (old,)
+    )
+    for st in ("success", "running"):
+        c.execute(
+            "INSERT INTO ingestion_runs(job,provider,status,started_at) VALUES ('j','p',?,?)",
+            (st, old),
+        )
+    for sup in (0, 1):
+        c.execute(
+            "INSERT INTO alerts(ts,key,severity,message,delivered,suppressed) VALUES (?,?,?,?,?,?)",
+            (old, "k", "info", "m", "file", sup),
+        )
+    c.commit()
+    c.close()
+    assert cli.main(["db", "prune"], e) == 0
+    assert "provider_health=2" in capsys.readouterr().out  # old p rows; q's only row is kept
+    c = sqlite3.connect(path)
+    assert c.execute("SELECT COUNT(*) FROM provider_health").fetchone()[0] == 2
+    assert [r[0] for r in c.execute("SELECT status FROM ingestion_runs")] == ["running"]
+    assert [r[0] for r in c.execute("SELECT suppressed FROM alerts")] == [0]

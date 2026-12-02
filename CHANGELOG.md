@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased (eng-workflow-improvement)
+## Unreleased
+- Add: `autotrade db prune` + `AUTOTRADE_RETENTION_DAYS` (operational tables only; floor keeps gate evidence); run by the maintenance unit (T-031).
+- Add: backtest/paper execution-default parity test (T-032).
+
+## eng-workflow-improvement (PR #14)
 - Add: Hypothesis property tests (sizing, ledger, execution, parsing, redaction); CI profile + weekly deep profile.
 - Add: task register `docs/tasks.toml`, validator `scripts/check_tasks.py`, status/rules/architecture/roadmap docs.
 - Add: CI coverage gate (94%), wheel build smoke test, pip-audit job, task check.
